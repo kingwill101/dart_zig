@@ -10,10 +10,7 @@ to `pubspec.yaml`; this path does not require `dart_zig`:
 dependencies:
   hooks: ^2.2.0
   logging: ^1.3.0
-  native_toolchain_zig:
-    git:
-      url: https://github.com/kingwill101/native_toolchain_zig.dart.git
-      ref: cimport-generator-wip
+  native_toolchain_zig: ^0.3.0
 ```
 
 Create `zig/` and run `zig init` there to obtain `build.zig.zon` and its unique
@@ -94,13 +91,47 @@ dart pub get
 dart run dart_zig:dart_zig init
 ```
 
-`init` creates `zig/build.zig.zon`, `zig/build.zig`,
+`init` creates `zig/build.zig.zon`, `zig/build.zig`, `zig/dart_zig_config.g.zig`,
 `zig/src/handlers.zig`, and `hook/build.dart`, then generates the Dart bindings.
-It uses the package name from `pubspec.yaml` and resolves the Zig dependency
-path from the installed Dart package. It stops before writing if any of those
-files already exist.
+It uses the package name from `pubspec.yaml` and points the Zig dependency at
+`.dart_tool/dart_zig/zig`, a source cache refreshed from the installed Dart
+package by generation and the generated build hook. The committed manifest
+therefore does not depend on a developer's pub-cache path. Do not commit the
+cache. `init` stops before writing if any of those source files already exist.
 The native asset belongs to the application; `dart_zig` does not build a
 second default asset for it.
+
+To use a different typed API module, set this before initialization:
+
+```yaml
+dart_zig:
+  source: zig/src/api/service.zig
+```
+
+`init` creates the handler at that path instead. Paths are package-relative,
+inside `zig/src/`, with forward slashes and alphanumeric, underscore, or hyphen
+names. Generation uses this module even if conventional source files also
+exist. A missing configured module is an error.
+
+The selected file's directory is Zig's module root, so imports cannot escape
+above it. Prefer a root at `zig/src/api.zig` if multiple child modules share
+types; expose their functions with `pub const add = @import("math.zig").add;`.
+
+Newly initialized builds share the setting through `zig/dart_zig_config.g.zig`,
+refreshed during generation and by the build hook. Existing/manual build scripts
+are not rewritten: update both native and Web application module paths to match,
+or import the generated selector and use `b.path(api_config.source)` for both.
+For the latter, add `// dart_zig: managed-api-source` on its own line in
+`zig/build.zig` to opt into refresh, add the selector to the Zig manifest's `.paths`, keep
+`prepareZigSources` in the build hook, and register `pubspec.yaml` through
+`output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));`.
+Run generation after changing the source and ship matching bindings and assets.
+
+Public helper functions can opt out of the session API using
+`pub const dart_zig_options = .{ .exclude = .{"debugHelper"} };` in the handler
+module. Excluded functions are omitted from generation and runtime dispatch,
+including generic helpers. Exclusions must name existing functions, without
+duplicates; the low-level `dispatch` entrypoint cannot be excluded.
 
 The initialized handler is a public Zig function. Its argument defines the
 request and its return type defines the response:
@@ -112,6 +143,26 @@ pub fn add(request: AddRequest) !i64 {
     return request.a + request.b;
 }
 ```
+
+Handlers may also take multiple ordinary parameters. They are encoded as one
+positional record, in declaration order, and generated Dart methods accept each
+as `arg0`, `arg1`, and so on (Zig reflection exposes parameter types but not
+parameter names):
+
+```zig
+pub fn multiply(a: i64, b: i64) !i64 {
+    return a * b;
+}
+pub fn withContext(context: *dz.Context, key: []const u8, limit: u32) !bool {
+    _ = context;
+    return key.len <= limit;
+}
+```
+
+Call these from Dart as `api.multiply(6, 7)` and
+`api.withContext(bytes, 8)` (`[]const u8` maps to `Uint8List`).
+Existing single-parameter handlers
+continue to take their original request value, including named request structs.
 
 `generate` evaluates the handler signatures and writes
 `lib/src/generated/api.g.dart` with the matching codecs and `ZigApi`.
@@ -144,11 +195,15 @@ credited stream; the runtime requests one item at a time as Dart grants credit.
 The shared Zig exports derive dispatch from handler signatures at comptime.
 The generated Dart API derives matching route IDs from handler names; renaming
 a handler requires regenerating the bindings and native asset.
-The same `handlers.zig` module can declare `pub const events = .{ ... }` with
-`dz.protocol.RouteKind.signal` or `.state` values. The generator adds those
+The same `handlers.zig` module can declare
+`pub const events = dz.events.define(.{ .notifications = dz.signal(Message) });`.
+The generator adds those
 endpoints to `ZigApi`; the shared dispatcher validates and relays incoming
 signals. A handler can publish an event with
-`dz.events.emit(context, events, .notifications, message, &.{})`.
+`try context.emit(events.notifications, message)`. For binary attachments, use
+`context.emitWithAttachment(events.notifications, message, bytes)`. The descriptor
+binds its route and message type once; it does not own a live session.
+Existing unbound event tables and `dz.events.emit` remain supported.
 The explicit `protocol.zig` route form remains available for `signal` and
 `state` endpoints. It generates `ProtocolApi` with eagerly initialized
 `SignalEndpoint` fields; construct that facade before updates you need to
@@ -230,6 +285,14 @@ That command uses the `native_toolchain_zig` Dart API and generates a
 `createSession()` factory for the application's asset. The asset-specific
 adapter stays private to the generated file. A simple FFI project such as the
 minimal example uses the generated declarations directly.
+
+The native and Web factories expose the same small surface:
+`createSession(options: const SessionOptions(), onDiagnostic: ...)`.
+Omit both arguments for ordinary usage. Advanced resource limits live in
+`SessionOptions`; custom transports use `NativeSession(transport: ...)`
+directly. Register application-owned producer shutdown with
+`session.cleanup.defer`, rather than configuring it through the generated factory.
+
 The `dart_zig` package keeps only generated shared ABI types in
 `lib/src/runtime_abi.g.dart`; it does not build a native asset for examples.
 If the project needs additional C ABI functions, put only those functions in

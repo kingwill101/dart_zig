@@ -61,7 +61,9 @@ reports aggregated failures. Repeated closes share the same future. Register a
 runtime before its producers so the producers stop first.
 
 `NativeSession.cleanup` closes endpoint registrations and host resources before
-runtime storage is freed. `stopExternal` stops application-owned native producers.
+runtime storage is freed. Register application-owned producer stop-and-join
+operations with `session.cleanup.defer`. Lower-level host adapters may also use
+the `NativeSession` constructor's `stopExternal` hook.
 If either cleanup path fails, close reports the failures and retains native
 storage, because external users may still hold pointers.
 

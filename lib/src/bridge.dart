@@ -176,8 +176,16 @@ final class NativeBridge {
   ///
   /// Repeated calls return the same future. If [stopNative] supplied to the
   /// constructor fails, memory is retained to avoid freeing a live native handle.
+  /// The shutdown callback must not await this bridge's own close future.
   /// Queued replies are discarded; finish application work before graceful close.
-  Future<void> close() => _closeFuture ??= _close();
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    final done = Completer<void>();
+    _closeFuture = done.future;
+    done.complete(_close());
+    return done.future;
+  }
 
   Future<void> _close() async {
     _closing = true;

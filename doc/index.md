@@ -37,6 +37,10 @@ and `dart_api_dl` wake notifications. Application code supplies its own operatio
 Read [runtime and ownership](runtime.md) before integrating long-running work or
 retaining native memory.
 
+For libraries that already own native threads, read
+[Dart VM integration](native-integration.md): port notifications, the existing
+request bridge, buffer finalizers, and header provenance.
+
 ## Ready today, growing tomorrow
 
 [Implementation status](PLAN.md) records completed work and its verification

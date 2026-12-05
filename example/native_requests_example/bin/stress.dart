@@ -49,4 +49,19 @@ Future<void> main() async {
     await bridge.close();
   }
   // #endregion native-requests
+  var stops = 0;
+  Future<void>? nestedClose;
+  late final NativeBridge reentrant;
+  reentrant = createBridge(
+    stopNative: () async {
+      stops++;
+      nestedClose = reentrant.close();
+    },
+  );
+  final closing = reentrant.close();
+  await closing;
+  if (stops != 1 || !identical(nestedClose, closing)) {
+    throw StateError('Reentrant bridge shutdown ran more than once');
+  }
+  print('External producer shutdown is reentrancy-safe.');
 }

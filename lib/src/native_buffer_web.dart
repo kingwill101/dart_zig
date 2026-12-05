@@ -11,6 +11,11 @@ final class NativeBuffer {
   int get length => view.length;
   bool get isDisposed => _bytes == null;
   Uint8List get view => _bytes ?? (throw StateError('Buffer is disposed'));
+
+  /// Returns a Dart-owned shared view that survives disposal of this buffer.
+  /// It aliases writable bytes; its storage is reclaimed nondeterministically
+  /// when the view becomes unreachable. The full allocation remains alive.
+  Uint8List asOwnedView() => view;
   Uint8List copy() => Uint8List.fromList(view);
   NativeBuffer retain() => NativeBuffer._(view);
 

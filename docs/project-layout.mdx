@@ -18,6 +18,7 @@ my_app/
 ├── zig/
 │   ├── build.zig
 │   ├── build.zig.zon
+│   ├── dart_zig_config.g.zig
 │   └── src/handlers.zig
 └── lib/
     └── src/
@@ -38,11 +39,24 @@ build hook, then generates the Dart files. It reads the package name from
 
 `dart run dart_zig:dart_zig generate` refreshes the generated Dart files after
 changing the Zig interface. It reads public functions and `events` in
-`zig/src/handlers.zig`; applications can import implementation from other Zig
+`zig/src/handlers.zig` by default; applications can import implementation from other Zig
 files into that root. On native targets, the build hook compiles the package's
 Zig asset when Dart or Flutter builds the application. It uses
 `native_toolchain_zig` and the shared `dart_zig` Zig dependency from
 `build.zig.zon`. The generator runs the `wasm` step for Web projects.
+
+Newly initialized projects reference `.dart_tool/dart_zig/zig` rather than the
+developer's pub-cache location. Generation and the build hook refresh this
+source cache from the resolved Dart package. Keep `.dart_tool/` out of version
+control; moving the project or changing the dependency does not require editing
+the generated Zig path. Regenerate Dart bindings after upgrading `dart_zig`.
+Before running `zig build` directly in a fresh checkout, run the generator once
+to populate the source cache.
+
+Set `dart_zig.source: zig/src/api.zig` in `pubspec.yaml` to choose a different
+typed handler module. Newly initialized builds use `dart_zig_config.g.zig` to
+share that choice between generation, native, and Web. Existing build scripts
+need an explicit migration; see [API module selection](/handlers-and-events#choose-the-api-module).
 
 ## What each file does
 
@@ -50,6 +64,7 @@ Zig asset when Dart or Flutter builds the application. It uses
 | --- | --- |
 | `zig/src/handlers.zig` | Dart-callable operations and declared event routes |
 | `zig/build.zig.zon` | Zig dependency on the shared `dart_zig` source |
+| `zig/dart_zig_config.g.zig` | Generated API source selector for initialized native/Web builds |
 | `zig/build.zig` | Builds the application's native library |
 | `hook/build.dart` | Connects the Zig build to Dart native assets |
 | `lib/src/generated/generated.dart` | Stable import for the runtime, typed API, and session factory |
@@ -75,7 +90,8 @@ Flutter project).
 
 The generator also accepts an explicit `zig/src/protocol.zig` route
 form, which generates `ProtocolApi`. Use one declaration form per package: it
-rejects a project containing both `handlers.zig` and `protocol.zig`.
+rejects both conventional files unless `dart_zig.source` explicitly selects a
+typed handler module.
 
 See [getting started](/getting-started) for the first call and
-[handlers and events](/handlers-and-events) for the Zig declarations.
+[Write your Zig API](/handlers-and-events) for the Zig declarations.

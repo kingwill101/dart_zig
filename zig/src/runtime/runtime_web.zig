@@ -3,6 +3,7 @@ const frames = @import("frame.zig");
 const buffers = @import("buffer.zig");
 const handles = @import("handles.zig");
 const Mutex = @import("../mutex.zig").Mutex;
+const typed_events = @import("events.zig");
 const allocator = std.heap.wasm_allocator;
 const Task = struct {
     route: u32,
@@ -50,6 +51,14 @@ pub const Context = struct {
     }
     pub fn signal(self: *Context, route: u32, bytes: []const u8) !void {
         try self.send(.signal, route, 0, bytes);
+    }
+    /// Emits a value through a descriptor from events.define; does not retain it.
+    pub fn emit(self: *Context, comptime route: anytype, message: route.message) !void {
+        return self.emitWithAttachment(route, message, &.{});
+    }
+    /// Copies metadata and attachment into a bounded output frame.
+    pub fn emitWithAttachment(self: *Context, comptime route: anytype, message: route.message, bytes: []const u8) !void {
+        return typed_events.emitTyped(self, route.id, message, bytes);
     }
     pub fn callback(self: *Context, id: u32, bytes: []const u8) !void {
         if (self.task.one_way) return error.InvalidOperationMode;

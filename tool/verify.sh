@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+python3 tool/check_dart_api.py
 dart analyze lib bin tool test
 dart test
 zig build --build-file zig/build.zig
@@ -18,6 +19,7 @@ zig build --build-file zig/build.zig test
   dart run bin/main.dart
   dart run demo/toolkit.dart
   dart run demo/isolates.dart
+  dart run demo/native_lifecycle.dart
   dart run demo/backend_injection.dart
   sh tool/build_web.sh
   node tool/run_web.mjs

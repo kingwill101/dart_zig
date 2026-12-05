@@ -140,21 +140,53 @@ final class _PendingCall {
   Completer<NativeBuffer>? nativeBuffer;
 }
 
-/// A general native session with bounded calls, batch delivery, and async callbacks.
+/// Immutable resource limits for a [NativeSession].
 ///
-/// Explicitly close the session. Application handlers run on native worker threads.
-/// Each session owns its native objects and callbacks; they cannot cross sessions.
+/// [maxPending] bounds outstanding calls. [maxBytes] bounds native queue bytes
+/// and individual payloads; native results have an additional equal reserve.
+/// [maxPendingBytes] bounds Dart payload snapshots awaiting admission and
+/// defaults to [maxBytes]. [queueCapacity] bounds frames in each native queue.
+/// [workers] must be between 1 and 64, and [batchSize] between 1 and 1024.
+/// Every value must be positive. Limits are validated when opening a session.
+final class SessionOptions {
+  /// Uses bounded defaults unless a workload explicitly needs tuning.
+  const SessionOptions({
+    this.maxPending = 256,
+    this.maxBytes = 8 * 1024 * 1024,
+    int? maxPendingBytes,
+    this.queueCapacity = 256,
+    this.workers = 1,
+    this.batchSize = 32,
+  }) : maxPendingBytes = maxPendingBytes ?? maxBytes;
+
+  /// Maximum outstanding calls and one-way signal admission waiters.
+  final int maxPending;
+
+  /// Maximum payload size and byte budget for each native queue/reserve.
+  final int maxBytes;
+
+  /// Budget for Dart payload snapshots waiting for admission.
+  final int maxPendingBytes;
+
+  /// Maximum frames in each native queue.
+  final int queueCapacity;
+
+  /// Native worker count; does not introduce parallel execution on Web.
+  final int workers;
+
+  /// Maximum output frames processed in one Dart drain pass.
+  final int batchSize;
+}
+
+/// Owns asynchronous native work, callbacks, and resources for one lifetime.
+///
+/// Use the application's generated `createSession()` for its native or Web asset.
+/// Construct this class directly for custom transport and host integrations.
+/// Always await [close]. Resources and callbacks cannot cross sessions.
 ///
 /// {@example /example/runtime_features_example/demo/toolkit.dart#session-setup}
 final class NativeSession {
-  /// Creates a session using its application's native asset or an injected transport.
-  ///
-  /// [workers] must be between 1 and 64; [batchSize] between 1 and 1024.
-  /// [queueCapacity] limits frames in each native queue. [maxBytes] limits
-  /// queued input bytes, regular output bytes, and each submitted payload.
-  /// Native results have one additional [maxBytes] pending-output reserve for
-  /// completion while Dart drains the regular output queue.
-  /// [maxPendingBytes] defaults to [maxBytes]. All limits must be positive.
+  /// Creates a bounded session using an application's asset or injected transport.
   ///
   /// Throws [ArgumentError] for invalid limits and [NativeException] if
   /// initialization, protocol negotiation, or native allocation fails.
@@ -162,34 +194,29 @@ final class NativeSession {
   NativeSession({
     this.bindings,
     this.onDiagnostic,
+    this.options = const SessionOptions(),
     SessionTransport? transport,
     this.stopExternal,
-    this.maxPending = 256,
-    this.maxBytes = 8 * 1024 * 1024,
-    int? maxPendingBytes,
-    int queueCapacity = 256,
-    int workers = 1,
-    this.batchSize = 32,
-  }) : maxPendingBytes = maxPendingBytes ?? maxBytes {
-    if (this.maxPendingBytes <= 0 ||
-        maxPending <= 0 ||
-        maxBytes <= 0 ||
-        queueCapacity <= 0 ||
-        workers <= 0 ||
-        workers > 64 ||
-        batchSize <= 0 ||
-        batchSize > 1024) {
+  }) {
+    if (options.maxPendingBytes <= 0 ||
+        options.maxPending <= 0 ||
+        options.maxBytes <= 0 ||
+        options.queueCapacity <= 0 ||
+        options.workers <= 0 ||
+        options.workers > 64 ||
+        options.batchSize <= 0 ||
+        options.batchSize > 1024) {
       throw ArgumentError('Invalid session limits');
     }
     _transport =
         transport ??
         platform.createTransport(
           bindings: bindings,
-          queueCapacity: queueCapacity,
-          maxBytes: maxBytes,
-          maxPending: maxPending,
-          workers: workers,
-          batchSize: batchSize,
+          queueCapacity: options.queueCapacity,
+          maxBytes: options.maxBytes,
+          maxPending: options.maxPending,
+          workers: options.workers,
+          batchSize: options.batchSize,
         );
     if (_transport.protocolVersion != 2) {
       _transport.stop();
@@ -208,6 +235,11 @@ final class NativeSession {
 
   /// Optional payload-free tracing for calls, admission pressure, and signals.
   final DiagnosticSink? onDiagnostic;
+
+  /// Resource limits used by this session.
+  ///
+  /// An injected transport retains its own queue and worker configuration.
+  final SessionOptions options;
   void _trace(String kind, {int? route, int? id, int? bytes, Object? error}) {
     final sink = onDiagnostic;
     if (sink == null) return;
@@ -231,18 +263,18 @@ final class NativeSession {
   final Future<void> Function()? stopExternal;
 
   /// Maximum outstanding calls, including calls waiting for admission.
-  final int maxPending;
+  int get maxPending => options.maxPending;
 
   /// Native queued-byte budget for input and each output queue, and maximum
   /// individual payload. Native output has a second, equally sized reserve.
-  final int maxBytes;
+  int get maxBytes => options.maxBytes;
 
   /// Budget for Dart payload snapshots awaiting native admission.
-  final int maxPendingBytes;
+  int get maxPendingBytes => options.maxPendingBytes;
   int _pendingBytes = 0;
 
   /// Maximum output frames polled in one Dart drain pass.
-  final int batchSize;
+  int get batchSize => options.batchSize;
   late final SessionTransport _transport;
 
   /// Backend for application-specific adapters. Its lifetime belongs to this session.
@@ -836,7 +868,15 @@ final class NativeSession {
   ///
   /// Repeated calls return the same future. [stopExternal] runs before storage
   /// is freed; its failure retains storage and remains the close future's error.
-  Future<void> close() => _closeFuture ??= _close();
+  Future<void> close() {
+    final existing = _closeFuture;
+    if (existing != null) return existing;
+    // Publish the future before cancellation or cleanup invokes user code.
+    final done = Completer<void>();
+    _closeFuture = done.future;
+    done.complete(_close());
+    return done.future;
+  }
 
   Future<void> _close() async {
     _closed = true;

@@ -8,6 +8,7 @@ import 'streams.dart' as streams;
 import 'callbacks.dart' as callbacks;
 import 'native_objects.dart' as native_objects;
 import 'owned_buffers.dart' as owned_buffers;
+import 'owned_views.dart' as owned_views;
 import 'collections.dart' as collections;
 import 'errors_and_cancellation.dart' as errors_and_cancellation;
 import 'cleanup_and_restart.dart' as cleanup_and_restart;
@@ -42,5 +43,7 @@ Future<void> main() async {
   await in_memory.main();
   print('Example: overflow_policies');
   await overflow_policies.main();
+  print('Example: independently owned views');
+  await owned_views.main();
   print('All portable examples completed.');
 }

@@ -8,6 +8,10 @@ Future<void> main(List<String> args) async {
       assetName: 'native_requests_example.dart',
       libraryName: 'native_requests_example',
       zigDir: 'zig',
-    ).run(input: input, output: output, logger: Logger('native_requests_example'));
+    ).run(
+      input: input,
+      output: output,
+      logger: Logger('native_requests_example'),
+    );
   });
 }

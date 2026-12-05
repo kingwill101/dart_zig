@@ -23,11 +23,13 @@ build and visit `http://localhost:8080/`.
 
 ## Follow the code
 
-`zig/src/handlers.zig` defines the `add` handler. Generation writes its typed
-`ZigApi.add` method, the conditional `createSession()` entrypoint, and
+`zig/src/handlers.zig` defines positional `add` and `subtract` handlers, a
+health call, and a status state endpoint. Generation writes the typed
+`ZigApi` methods, the conditional `createSession()` entrypoint, and
 `web/web_example.wasm`. Both `bin/main.dart` and `web/main.dart` import
 `package:web_example/web_example.dart`, call `initializeZig()`, create a
-session, invoke `ZigApi.add`, and close the session.
+session, verify health and status, invoke the positional arithmetic methods,
+and close the session.
 
 `tool/build_web.sh` compiles the Zig module and the browser Dart entrypoint
 into `build/web/`. `tool/run_web.mjs` serves the Wasm bytes to the compiled

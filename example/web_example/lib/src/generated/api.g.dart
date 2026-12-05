@@ -7,40 +7,120 @@ import 'package:dart_zig/dart_zig.dart';
 final class ZigApi {
   /// Binds all routes to one native session.
   ZigApi(NativeSession session)
-    : _add = session.callEndpoint<({int a, int b}), int>(
+    : _health = session.callEndpoint<Null, bool>(
+        route: 1805184399,
+        input: const HealthRequestCodec(),
+        output: const HealthResponseCodec(),
+      ),
+      _add = session.callEndpoint<({int arg0, int arg1}), int>(
         route: 993596020,
         input: const AddRequestCodec(),
         output: const AddResponseCodec(),
+      ),
+      _subtract = session.callEndpoint<({int arg0, int arg1}), int>(
+        route: 1119987041,
+        input: const SubtractRequestCodec(),
+        output: const SubtractResponseCodec(),
+      ),
+      status = SignalEndpoint(
+        session,
+        3125508079,
+        const _StatusCodec(),
+        state: true,
       );
+
+  /// Stable route ID for the Zig health handler.
+  static const int healthRoute = 1805184399;
+  final CallEndpoint<Null, bool> _health;
+
+  /// Invokes the Zig health route.
+  Future<bool> health({Duration? timeout}) =>
+      _health.call(null, timeout: timeout);
+
+  /// Starts a cancellable health call.
+  TypedCall<bool> startHealth({Duration? timeout}) =>
+      _health.start(null, timeout: timeout);
 
   /// Stable route ID for the Zig add handler.
   static const int addRoute = 993596020;
-  final CallEndpoint<({int a, int b}), int> _add;
+  final CallEndpoint<({int arg0, int arg1}), int> _add;
 
   /// Invokes the Zig add route.
-  Future<int> add(({int a, int b}) request, {Duration? timeout}) =>
-      _add.call(request, timeout: timeout);
+  Future<int> add(int arg0, int arg1, {Duration? timeout}) =>
+      _add.call((arg0: arg0, arg1: arg1), timeout: timeout);
 
   /// Starts a cancellable add call.
-  TypedCall<int> startAdd(({int a, int b}) request, {Duration? timeout}) =>
-      _add.start(request, timeout: timeout);
+  TypedCall<int> startAdd(int arg0, int arg1, {Duration? timeout}) =>
+      _add.start((arg0: arg0, arg1: arg1), timeout: timeout);
+
+  /// Stable route ID for the Zig subtract handler.
+  static const int subtractRoute = 1119987041;
+  final CallEndpoint<({int arg0, int arg1}), int> _subtract;
+
+  /// Invokes the Zig subtract route.
+  Future<int> subtract(int arg0, int arg1, {Duration? timeout}) =>
+      _subtract.call((arg0: arg0, arg1: arg1), timeout: timeout);
+
+  /// Starts a cancellable subtract call.
+  TypedCall<int> startSubtract(int arg0, int arg1, {Duration? timeout}) =>
+      _subtract.start((arg0: arg0, arg1: arg1), timeout: timeout);
+
+  /// Replaying state endpoint for the Zig status route.
+  final SignalEndpoint<bool> status;
 }
 
-final class AddRequestCodec implements BinaryCodec<({int a, int b})> {
-  /// Encodes and decodes the Zig add request.
-  const AddRequestCodec();
+final class HealthRequestCodec implements BinaryCodec<Null> {
+  /// Encodes and decodes the Zig health request.
+  const HealthRequestCodec();
   @override
-  Uint8List encode(({int a, int b}) value) {
+  Uint8List encode(Null value) {
     final writer = BinaryWriter();
-    writer.i64(value.a);
-    writer.i64(value.b);
     return writer.finish();
   }
 
   @override
-  ({int a, int b}) decode(Uint8List bytes) {
+  Null decode(Uint8List bytes) {
     final reader = BinaryReader(bytes);
-    final value = (a: reader.i64(), b: reader.i64());
+    final value = null;
+    reader.finish();
+    return value;
+  }
+}
+
+final class HealthResponseCodec implements BinaryCodec<bool> {
+  /// Encodes and decodes the Zig health response.
+  const HealthResponseCodec();
+  @override
+  Uint8List encode(bool value) {
+    final writer = BinaryWriter();
+    writer.boolean(value);
+    return writer.finish();
+  }
+
+  @override
+  bool decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = reader.boolean();
+    reader.finish();
+    return value;
+  }
+}
+
+final class AddRequestCodec implements BinaryCodec<({int arg0, int arg1})> {
+  /// Encodes and decodes the Zig add request.
+  const AddRequestCodec();
+  @override
+  Uint8List encode(({int arg0, int arg1}) value) {
+    final writer = BinaryWriter();
+    writer.i64(value.arg0);
+    writer.i64(value.arg1);
+    return writer.finish();
+  }
+
+  @override
+  ({int arg0, int arg1}) decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = (arg0: reader.i64(), arg1: reader.i64());
     reader.finish();
     return value;
   }
@@ -60,6 +140,64 @@ final class AddResponseCodec implements BinaryCodec<int> {
   int decode(Uint8List bytes) {
     final reader = BinaryReader(bytes);
     final value = reader.i64();
+    reader.finish();
+    return value;
+  }
+}
+
+final class SubtractRequestCodec
+    implements BinaryCodec<({int arg0, int arg1})> {
+  /// Encodes and decodes the Zig subtract request.
+  const SubtractRequestCodec();
+  @override
+  Uint8List encode(({int arg0, int arg1}) value) {
+    final writer = BinaryWriter();
+    writer.i64(value.arg0);
+    writer.i64(value.arg1);
+    return writer.finish();
+  }
+
+  @override
+  ({int arg0, int arg1}) decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = (arg0: reader.i64(), arg1: reader.i64());
+    reader.finish();
+    return value;
+  }
+}
+
+final class SubtractResponseCodec implements BinaryCodec<int> {
+  /// Encodes and decodes the Zig subtract response.
+  const SubtractResponseCodec();
+  @override
+  Uint8List encode(int value) {
+    final writer = BinaryWriter();
+    writer.i64(value);
+    return writer.finish();
+  }
+
+  @override
+  int decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = reader.i64();
+    reader.finish();
+    return value;
+  }
+}
+
+final class _StatusCodec implements BinaryCodec<bool> {
+  const _StatusCodec();
+  @override
+  Uint8List encode(bool value) {
+    final writer = BinaryWriter();
+    writer.boolean(value);
+    return writer.finish();
+  }
+
+  @override
+  bool decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = reader.boolean();
     reader.finish();
     return value;
   }

@@ -7,7 +7,7 @@ import 'package:dart_zig/dart_zig.dart';
 final class ZigApi {
   /// Binds all routes to one native session.
   ZigApi(NativeSession session)
-    : _add = session.callEndpoint<({int a, int b}), int>(
+    : _add = session.callEndpoint<({int arg0, int arg1}), int>(
         route: 993596020,
         input: const AddRequestCodec(),
         output: const AddResponseCodec(),
@@ -15,32 +15,32 @@ final class ZigApi {
 
   /// Stable route ID for the Zig add handler.
   static const int addRoute = 993596020;
-  final CallEndpoint<({int a, int b}), int> _add;
+  final CallEndpoint<({int arg0, int arg1}), int> _add;
 
   /// Invokes the Zig add route.
-  Future<int> add(({int a, int b}) request, {Duration? timeout}) =>
-      _add.call(request, timeout: timeout);
+  Future<int> add(int arg0, int arg1, {Duration? timeout}) =>
+      _add.call((arg0: arg0, arg1: arg1), timeout: timeout);
 
   /// Starts a cancellable add call.
-  TypedCall<int> startAdd(({int a, int b}) request, {Duration? timeout}) =>
-      _add.start(request, timeout: timeout);
+  TypedCall<int> startAdd(int arg0, int arg1, {Duration? timeout}) =>
+      _add.start((arg0: arg0, arg1: arg1), timeout: timeout);
 }
 
-final class AddRequestCodec implements BinaryCodec<({int a, int b})> {
+final class AddRequestCodec implements BinaryCodec<({int arg0, int arg1})> {
   /// Encodes and decodes the Zig add request.
   const AddRequestCodec();
   @override
-  Uint8List encode(({int a, int b}) value) {
+  Uint8List encode(({int arg0, int arg1}) value) {
     final writer = BinaryWriter();
-    writer.i64(value.a);
-    writer.i64(value.b);
+    writer.i64(value.arg0);
+    writer.i64(value.arg1);
     return writer.finish();
   }
 
   @override
-  ({int a, int b}) decode(Uint8List bytes) {
+  ({int arg0, int arg1}) decode(Uint8List bytes) {
     final reader = BinaryReader(bytes);
-    final value = (a: reader.i64(), b: reader.i64());
+    final value = (arg0: reader.i64(), arg1: reader.i64());
     reader.finish();
     return value;
   }

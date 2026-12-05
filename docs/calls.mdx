@@ -6,21 +6,16 @@ description: Invoke Zig handlers asynchronously and receive typed results.
 # Calls
 
 A public function in `zig/src/handlers.zig` becomes a typed method on the
-generated `ZigApi`. Its request parameter defines the Dart input; its
-error-union return type defines the result. On native targets, a worker executes
+generated `ZigApi`. Its input parameters define the Dart arguments; its
+return type (plain or error-union) defines the result. On native targets, a worker executes
 the handler outside the calling Dart isolate. On Web, work runs cooperatively
 on the host event loop; see [Web scheduling](/web-and-wasm#execution-and-data-limits).
 
 ## Define and call a handler
 
 ```zig
-pub const AddRequest = struct {
-    a: i64,
-    b: i64,
-};
-
-pub fn add(request: AddRequest) !i64 {
-    const sum = @addWithOverflow(request.a, request.b);
+pub fn add(a: i64, b: i64) !i64 {
+    const sum = @addWithOverflow(a, b);
     if (sum[1] != 0) return error.Overflow;
     return sum[0];
 }
@@ -33,7 +28,7 @@ await initializeZig();
 final session = createSession();
 try {
   final api = ZigApi(session);
-  final sum = await api.add((a: 20, b: 22));
+  final sum = await api.add(20, 22);
   print(sum); // 42
 } finally {
   await session.close();
@@ -42,6 +37,14 @@ try {
 
 Import the generated entrypoint as shown in [getting started](/getting-started).
 The generated API supplies the request and response codecs.
+Multiple inputs are positional (`arg0`, `arg1`, etc. in generated code); a
+single request struct still maps to one named-field Dart record.
+
+For a no-input operation, omit the Zig request parameter:
+`pub fn health() bool { return true; }` generates `await api.health()`, not
+`api.health(null)`. A context-only handler likewise has no Dart request argument.
+These signature conveniences are pending release; see
+[Write your Zig API](/handlers-and-events) for the full authoring contract.
 
 ## Cancellation and timeouts
 
@@ -51,19 +54,20 @@ roll back effects the native handler already performed. Pass a positive
 
 ```dart
 final sum = await api.add(
-  (a: 20, b: 22),
+  20,
+  22,
   timeout: const Duration(seconds: 2),
 );
 print(sum);
 ```
 
-Use `api.startAdd(request, timeout: ...)` when you need explicit cancellation.
+Use `api.startAdd(20, 22, timeout: ...)` when you need explicit cancellation.
 It returns a `TypedCall<int>` with a `result` future and a `cancel()` method.
 Observe `result` even when cancelling, because cancellation completes it with
 an error if the call is still pending.
 
 Long Zig loops must cooperate by accepting `context: *dz.Context` before the
-request parameter and calling `try context.check()` between work units.
+input parameters and calling `try context.check()` between work units.
 Cancellation does not forcibly interrupt arbitrary Zig code.
 
 ## Session lifetime
@@ -71,3 +75,23 @@ Cancellation does not forcibly interrupt arbitrary Zig code.
 Keep one session open for related work instead of opening one per call. If the
 sender does not need an acknowledgment, consider a [signal](/signals-and-state).
 For multiple values with consumer pacing, use a [stream](/streams).
+
+## Advanced session tuning
+
+Start with `createSession()` and its bounded defaults. When a workload needs
+different native concurrency or memory limits, pass an explicit options object:
+
+```dart
+final session = createSession(
+  options: const SessionOptions(workers: 4, maxBytes: 16 * 1024 * 1024),
+);
+```
+
+Close this session when finished, just like the default session. More workers
+require thread-safe application state; they do not make Web execution parallel.
+Options configure the existing runtime, not a different protocol.
+
+Transport injection is a lower-level integration API. For a fake or custom
+backend, construct `NativeSession(transport: transport)` and pass that session
+to the same generated `ZigApi`. The generated factory is for the application's
+native or Web asset, not for selecting an unrelated backend.

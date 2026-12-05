@@ -16,7 +16,7 @@ Future<void> main() async {
       await context.complete((BinaryWriter()..i64(sum)).finish());
     },
   );
-  final session = createSession(transport: transport);
+  final session = NativeSession(transport: transport);
   try {
     print(
       'In-memory sum: ${await FeatureApi(session).sum(const SumArgs(a: 20, b: 22))}',

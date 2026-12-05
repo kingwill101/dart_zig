@@ -1,74 +1,85 @@
 # dart_zig
 
-Use Zig from Dart and Flutter through generated, typed APIs. Write your handlers
-in Zig, generate their Dart methods and codecs, and call them from a session
-that manages communication and cleanup.
+[![pub.dev](https://img.shields.io/pub/v/dart_zig?include_prereleases)](https://pub.dev/packages/dart_zig)
+[![CI](https://github.com/kingwill101/dart_zig/actions/workflows/ci.yaml/badge.svg)](https://github.com/kingwill101/dart_zig/actions/workflows/ci.yaml)
+[![Dart SDK](https://img.shields.io/badge/Dart-3.13%2B-0175C2?logo=dart)](https://dart.dev/get-dart)
+[![Zig versions](https://img.shields.io/badge/Zig-0.15.2%20%7C%200.16.0-F7A41D?logo=zig)](https://ziglang.org/download/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`dart_zig` supports asynchronous calls, streams, signals, callbacks, and native
-resources. Your application owns its Zig source: a Dart build hook compiles it
-into a native library, while Web applications use a WebAssembly module. The core
-package has no Flutter dependency and does not prescribe an application protocol.
+**Typed, asynchronous Zig APIs for Dart and Flutter.**
 
-## What you can build
+Write handlers in Zig, generate Dart bindings, and call them through a session
+that owns the native work and its cleanup. Use calls for results, streams for
+continuous output, and callbacks when Zig needs work from Dart.
 
-- **Request/response APIs** with typed results and cancellation.
-- **Continuous data flows** with streams that follow the listener's pace,
-  signals for notifications, and shared state updates.
-- **Work that crosses both ways** with callbacks from Zig into Dart.
-- **Resource-owning integrations** with binary attachments, native handles,
-  buffers, and session cleanup.
+[pub.dev](https://pub.dev/packages/dart_zig) ·
+[Guides](https://github.com/kingwill101/dart_zig/blob/main/docs/index.mdx) ·
+[Examples](#examples) ·
+[Issues](https://github.com/kingwill101/dart_zig/issues)
 
-For a short synchronous native function, direct FFI may be all you need.
-That path uses `native_toolchain_zig` without a `dart_zig` session or binary
-codec; see the [direct FFI setup](doc/generation.md#direct-ffi).
-Use the session-based setup below for workers, asynchronous communication,
-resource management, or Web/Wasm.
+**Alpha:** APIs and generated bindings may change. The examples below pin
+`0.1.0-alpha.2`.
+
+**Upgrading from alpha.1:** run `dart run dart_zig:dart_zig generate` in every
+application after updating dependencies. Native adapters gained a required
+finalizer-function member, even for applications that only use bridges.
+
+## When to use it
+
+`dart_zig` provides a runtime for work that goes beyond a synchronous function
+call:
+
+- **Async calls** with typed results, deadlines, and cooperative cancellation.
+- **Streams, signals, and state** for continuous output and notifications.
+- **Dart callbacks** for operations that cross the boundary in both directions.
+- **Explicit ownership** for native objects, buffers, and binary attachments.
+
+The core package has no Flutter dependency. Native applications use a compiled
+Zig library; Web applications use WebAssembly.
+
+For a short synchronous function, use
+[`native_toolchain_zig`](https://pub.dev/packages/native_toolchain_zig)
+directly—no session or message codec is needed. See the
+[direct FFI guide](doc/generation.md#direct-ffi).
 
 ## Quick start
 
-### 1. Set up your package
+**Requirements:** Dart 3.13+ and Zig **0.15.2 or 0.16.0** on your `PATH`.
 
-Start in an existing Dart package, or create one with
-`dart create -t console my_app`. You need Dart 3.13 or later and Zig 0.15.2 or
-0.16.0 available on your path.
+### 1. Install and initialize
 
-The package is under active development and is not published to pub.dev.
-The setup below uses a local checkout and the same `native_toolchain_zig` fork
-as this repository.
+Start in a Dart package, or create one:
 
-1. Add `dart_zig`, `ffi`, `hooks`, `logging`, and `native_toolchain_zig` to
-   `pubspec.yaml`. Until `dart_zig` is published, use a local checkout:
+```sh
+dart create -t console my_app
+cd my_app
+```
 
-   ```yaml
-   dependencies:
-     dart_zig:
-       path: /path/to/dart_zig
-     ffi: ^2.2.0
-     hooks: ^2.2.0
-     logging: ^1.3.0
-     native_toolchain_zig:
-       git:
-         url: https://github.com/kingwill101/native_toolchain_zig.dart.git
-         ref: cimport-generator-wip
-   ```
+Add these dependencies to `pubspec.yaml`:
 
-2. Initialize the Zig build, Dart build hook, and bindings:
+```yaml
+dependencies:
+  dart_zig: 0.1.0-alpha.2
+  ffi: ^2.2.0
+  hooks: ^2.2.0
+  logging: ^1.3.0
+  native_toolchain_zig: ^0.3.0
+```
 
-   ```sh
-   dart pub get
-   dart run dart_zig:dart_zig init
-   ```
+Then initialize the Zig source, build hook, and generated bindings:
 
-   `init` creates `zig/build.zig.zon`, `zig/build.zig`,
-   `zig/src/handlers.zig`, and `hook/build.dart` for your package name.
-   It points the Zig dependency at the same `dart_zig` checkout used by Dart.
-   It then generates the Dart bindings. It stops if one of those files already
-   exists, so it does not replace an existing Zig build or build hook.
+```sh
+dart pub get
+dart run dart_zig:dart_zig init
+```
 
-### 2. Define your Zig API
+`init` creates a working starter API. It refuses to overwrite an existing Zig
+build or hook; use the [manual setup guide](doc/generation.md#session-setup)
+when integrating an existing project.
 
-`init` creates `zig/src/handlers.zig` with this working handler. Edit that file
-to define the operations your application needs:
+### 2. Define the Zig handler
+
+The starter in `zig/src/handlers.zig` adds two integers:
 
 ```zig
 pub const AddRequest = struct {
@@ -83,11 +94,8 @@ pub fn add(request: AddRequest) !i64 {
 }
 ```
 
-Public handler functions become typed Dart methods. The request struct becomes
-a Dart record, so the generated `add` method accepts `(a: int, b: int)` and
-returns an `int`.
-The generator creates the route and codecs; you do not write those by hand.
-After changing a handler signature, regenerate from the package root:
+The generator turns the request into a Dart record and the handler into a
+typed async method. After changing the interface, regenerate:
 
 ```sh
 dart run dart_zig:dart_zig generate
@@ -95,8 +103,7 @@ dart run dart_zig:dart_zig generate
 
 ### 3. Call it from Dart
 
-Create `bin/main.dart` in a console package (or call this code from your
-application's Dart code). Replace `my_app` with the name in your `pubspec.yaml`:
+Create `bin/main.dart`. Replace `my_app` in the import with your package name.
 
 ```dart
 import 'package:my_app/src/generated/generated.dart';
@@ -104,31 +111,49 @@ import 'package:my_app/src/generated/generated.dart';
 Future<void> main() async {
   await initializeZig();
   final session = createSession();
+
   try {
     final api = ZigApi(session);
-    final result = await api.add((a: 20, b: 22));
-    print(result); // 42
+    print(await api.add((a: 20, b: 22))); // 42
   } finally {
     await session.close();
   }
 }
 ```
 
-Run it with `dart run bin/main.dart`. The build hook compiles the Zig library
-for the native target. `initializeZig()` is a no-op on the Dart VM; on Web it
-loads the generated Wasm module before `createSession()`. Keep a session open
-across repeated calls and close it when the application is done.
+```sh
+dart run bin/main.dart
+```
 
-The generator writes FFI declarations, the typed `ZigApi`, and the stable
-`lib/src/generated/generated.dart` import. If the package has a `web/`
-directory, it also builds `web/<package_name>.wasm` and selects the Web session
-factory automatically. For an existing Zig project, integrate the shared
-module and build hook as described in [session setup](doc/generation.md#session-setup).
+The build hook compiles your Zig library automatically.
+
+## Sessions and builds
+
+- **Reuse a session** for related operations; always await `session.close()`.
+  Close cancels pending work rather than waiting for successful results.
+- **Start with the defaults.** Use `SessionOptions` only when you need different
+  resource limits or native worker counts.
+- **Keep application code in `zig/src/`.** Generated Dart files live in
+  `lib/src/generated/`; import `generated.dart` rather than individual adapters.
+- **Do not commit `.dart_tool/`.** Newly initialized projects keep a refreshed
+  copy of the resolved Zig runtime there, avoiding machine-specific pub-cache paths.
+
+### Web and Flutter
+
+`initializeZig()` is a no-op on native Dart. On Web, await it to load the Wasm
+module before opening a session.
+
+When a project has a `web/` directory, generation also produces
+`web/<package_name>.wasm` and selects the Web session factory. Web execution is
+cooperative on the host event loop—not a native worker pool.
+
+See the [Web guide][web-guide] and [Flutter guide][flutter-guide] for platform
+setup and lifecycle integration.
 
 ## Examples
 
-Start with the [calls example](example/calls_example/README.md) for the smallest
-session-based project:
+Each example is an independent package with its own Zig source and build hook.
+Start with the smallest session-based application:
 
 ```sh
 cd example/calls_example
@@ -136,60 +161,64 @@ dart pub get
 dart run bin/main.dart
 ```
 
-Each example is an independent package with its own Zig source and build hook.
-CLI examples use `bin/main.dart`; Flutter examples use `lib/main.dart` and run
-with `flutter run`.
-
-| Start here | Example |
+| Start here | What it demonstrates |
 | --- | --- |
-| One synchronous call, using direct FFI | [minimal_example](example/minimal_example/README.md) |
-| Calls, streams, signals, callbacks, native objects, Web, and cleanup together | [runtime_features_example](example/runtime_features_example/README.md) |
-| Native-to-Dart request/reply through `dart_api_dl` | [native_requests_example](example/native_requests_example/README.md) |
+| [Calls](example/calls_example/README.md) | A generated API and one async call |
+| [Runtime features](example/runtime_features_example/README.md) | Calls, streams, callbacks, ownership, and cleanup together |
+| [Direct FFI](example/minimal_example/README.md) | A synchronous function without `dart_zig` |
+| [Native requests](example/native_requests_example/README.md) | Native-to-Dart request/reply through `dart_api_dl` |
 
-Explore a specific feature:
+**Communication:** [Streams](example/streams_example/README.md) ·
+[Signals and state](example/signals_state_example/README.md) ·
+[Callbacks](example/callbacks_example/README.md)
 
-| Feature | Example |
-| --- | --- |
-| Calls | [calls_example](example/calls_example/README.md) |
-| Credited streams | [streams_example](example/streams_example/README.md) |
-| Signals and state | [signals_state_example](example/signals_state_example/README.md) |
-| Binary attachments | [attachments_example](example/attachments_example/README.md) |
-| Async callbacks | [callbacks_example](example/callbacks_example/README.md) |
-| Native handles and buffers | [native_ownership_example](example/native_ownership_example/README.md) |
-| Cancellation, cleanup, restart | [lifecycle_example](example/lifecycle_example/README.md) |
-| Logs and diagnostics | [diagnostics_example](example/diagnostics_example/README.md) |
-| Injectable transport | [memory_transport_example](example/memory_transport_example/README.md) |
-| Independent isolates | [isolates_example](example/isolates_example/README.md) |
-| Web/Wasm | [web_example](example/web_example/README.md) |
-| Flutter native compute | [fractal_flutter_example](example/fractal_flutter_example/README.md) |
-| Continuous Flutter stream | [particle_stream_flutter_example](example/particle_stream_flutter_example/README.md) |
-| Typed signal in Flutter | [typed_signal_flutter_example](example/typed_signal_flutter_example/README.md) |
+**Resources:** [Attachments](example/attachments_example/README.md) ·
+[Native ownership](example/native_ownership_example/README.md) ·
+[Cleanup and restart](example/lifecycle_example/README.md)
+
+**Integration:** [Diagnostics](example/diagnostics_example/README.md) ·
+[In-memory transport](example/memory_transport_example/README.md) ·
+[Isolates](example/isolates_example/README.md) ·
+[Web](example/web_example/README.md)
+
+**Flutter:** [Fractal compute](example/fractal_flutter_example/README.md) ·
+[Particle stream](example/particle_stream_flutter_example/README.md) ·
+[Typed signals](example/typed_signal_flutter_example/README.md)
+
+Run CLI examples with `dart run bin/main.dart` and Flutter examples with
+`flutter run`. Each example's README includes its setup.
 
 ## Documentation
 
-- [Why dart_zig?](docs/why-dart-zig.mdx): direct bindings versus sessions, runtime costs, and Dart C API integration.
-- [Getting started](docs/getting-started.mdx): a guided setup and first call.
-- [Project layout](docs/project-layout.mdx): Zig source, build hooks, and generated files.
-- [Handlers and events](docs/handlers-and-events.mdx) and
-  [message types](docs/message-types.mdx): define your typed API.
-- [Buffers and ownership](docs/buffers-and-ownership.mdx) and
-  [cleanup and restart](docs/cleanup-and-restart.mdx): manage resources and session lifetimes.
-- [Dart and Flutter](docs/dart-and-flutter.mdx),
-  [Web and Wasm](docs/web-and-wasm.mdx), and
-  [isolates](docs/isolates.mdx): integrate with your application.
-- [Guide index](docs/index.mdx): all user guides.
-- [Technical notes](doc/index.md): runtime internals and lower-level integration.
+| Topic | Guide |
+| --- | --- |
+| Choosing an approach | [Why dart_zig?][why-guide] |
+| Setup and generated files | [Getting started][start-guide] · [Project layout][layout-guide] |
+| Defining APIs | [Write your Zig API][handlers-guide] · [Message types][types-guide] |
+| Resource lifetimes | [Buffers and ownership][ownership-guide] · [Cleanup and restart][cleanup-guide] |
+| Platform integration | [Dart and Flutter][flutter-guide] · [Web and Wasm][web-guide] · [Isolates][isolates-guide] |
+| Internals | [Technical notes](doc/index.md) |
 
 ## Development
 
-From the repository root, run:
+With dependencies installed at the root and in the example packages, and
+Python 3 and Node.js available for integrity and Web checks, run:
 
 ```sh
 sh tool/verify.sh
 ```
 
-This runs Dart analysis and tests, Zig builds and runtime tests, standalone
-Dart examples, and Web/Wasm runners. Flutter demos are separate from this script.
+This checks Dart analysis and tests, Zig builds and tests, native examples, and
+Web/Wasm runners. Flutter builds run separately; see
+[CI](https://github.com/kingwill101/dart_zig/blob/main/.github/workflows/ci.yaml).
 
-The build tooling currently uses the
-[`cimport-generator-wip` fork of native_toolchain_zig](https://github.com/kingwill101/native_toolchain_zig.dart/tree/cimport-generator-wip).
+[why-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/why-dart-zig.mdx
+[start-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/getting-started.mdx
+[layout-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/project-layout.mdx
+[handlers-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/handlers-and-events.mdx
+[types-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/message-types.mdx
+[ownership-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/buffers-and-ownership.mdx
+[cleanup-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/cleanup-and-restart.mdx
+[flutter-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/dart-and-flutter.mdx
+[web-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/web-and-wasm.mdx
+[isolates-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/isolates.mdx

@@ -4,6 +4,11 @@ const frames = @import("frame.zig");
 const protocol = @import("protocol.zig");
 const events = @import("events.zig");
 const route_id = @import("route_id.zig");
+const arch = @import("builtin").cpu.arch;
+const HandlerContext = if (arch == .wasm32 or arch == .wasm64)
+    @import("runtime_web.zig").Context
+else
+    @import("runtime.zig").Context;
 
 /// Stable route number derived from a public handler name.
 pub fn routeId(comptime name: []const u8) u32 {
@@ -12,16 +17,101 @@ pub fn routeId(comptime name: []const u8) u32 {
 
 pub fn requestType(comptime Handler: type) type {
     const info = @typeInfo(Handler).@"fn";
-    if (info.params.len != 1 and info.params.len != 2) @compileError("A typed handler must accept a request, optionally preceded by *dz.Context");
-    return info.params[info.params.len - 1].type orelse @compileError("Generic handler requests are unsupported");
+    @setEvalBranchQuota(1000 + info.params.len * 512);
+    if (!hasRequest(Handler)) return void;
+    if (requestCount(Handler) == 1) return info.params[requestStart(Handler)].type orelse @compileError("Generic handler requests are unsupported");
+    var types: [requestCount(Handler)]type = undefined;
+    for (&types, 0..) |*T, index| T.* = info.params[requestStart(Handler) + index].type.?;
+    return std.meta.Tuple(&types);
+}
+
+fn requestStart(comptime Handler: type) usize {
+    return @intFromBool(hasContext(Handler));
+}
+
+pub fn requestCount(comptime Handler: type) usize {
+    return @typeInfo(Handler).@"fn".params.len - requestStart(Handler);
+}
+
+pub fn hasRequest(comptime Handler: type) bool {
+    const info = @typeInfo(Handler).@"fn";
+    return info.params.len > @intFromBool(hasContext(Handler));
+}
+
+pub fn hasContext(comptime Handler: type) bool {
+    const info = @typeInfo(Handler).@"fn";
+    return info.params.len > 0 and info.params[0].type == *HandlerContext;
+}
+
+pub fn validate(comptime Handler: type, comptime name: []const u8) void {
+    const info = @typeInfo(Handler).@"fn";
+    if (info.is_generic or info.is_var_args) @compileError("Invalid handler " ++ name ++ ": generic and variadic functions are unsupported");
+    inline for (info.params, 0..) |param, index| {
+        if (param.type == null) @compileError("Invalid handler " ++ name ++ ": generic handler parameters are unsupported");
+        if (index == 0 and hasContext(Handler)) continue;
+        if (param.type.? == *HandlerContext) @compileError("Invalid handler " ++ name ++ ": *dz.Context is only supported as the leading parameter");
+    }
+    if (info.return_type == null) @compileError("Invalid handler " ++ name ++ ": declare a return type");
+}
+
+/// Shared exclusion policy for handler metadata and runtime dispatch.
+pub fn validateExclusions(comptime Api: type) void {
+    _ = Exclusions(Api).flags;
+}
+
+// Each API type owns one validated table, rather than validating the same
+// exclusion list again for every reflected declaration.
+fn Exclusions(comptime Api: type) type {
+    return struct {
+        const flags = buildExclusions(Api);
+    };
+}
+
+fn ExclusionFlags(comptime Api: type) type {
+    @setEvalBranchQuota(1000 + @typeInfo(Api).@"struct".decls.len * 128);
+    return std.enums.EnumFieldStruct(std.meta.DeclEnum(Api), bool, false);
+}
+
+fn buildExclusions(comptime Api: type) ExclusionFlags(Api) {
+    var flags: ExclusionFlags(Api) = .{};
+    if (!@hasDecl(Api, "dart_zig_options")) return flags;
+    const options = Api.dart_zig_options;
+    if (@typeInfo(@TypeOf(options)) != .@"struct")
+        @compileError("dart_zig_options must be a struct with an optional exclude field");
+    inline for (@typeInfo(@TypeOf(options)).@"struct".fields) |field| {
+        if (!std.mem.eql(u8, field.name, "exclude"))
+            @compileError("Unknown dart_zig_options field '" ++ field.name ++ "'");
+    }
+    if (!@hasField(@TypeOf(options), "exclude")) return flags;
+    const excluded = options.exclude;
+    @setEvalBranchQuota(1000 + excluded.len * 128);
+    inline for (excluded) |candidate| {
+        if (std.mem.eql(u8, candidate, "dispatch")) {
+            @compileError("Invalid handler exclusion 'dispatch': dispatch is reserved for low-level application dispatch");
+        }
+        if (!@hasDecl(Api, candidate))
+            @compileError("Invalid dart_zig_options.exclude entry '" ++ candidate ++ "': no declaration in handler module");
+        if (@field(flags, candidate))
+            @compileError("Duplicate dart_zig_options.exclude entry '" ++ candidate ++ "' in handler module");
+        const declaration = @field(Api, candidate);
+        if (@typeInfo(@TypeOf(declaration)) != .@"fn")
+            @compileError("Invalid dart_zig_options.exclude entry '" ++ candidate ++ "': declaration is not a function");
+        @field(flags, candidate) = true;
+    }
+    return flags;
+}
+
+pub fn isExcluded(comptime Api: type, comptime name: []const u8) bool {
+    const flags = Exclusions(Api).flags;
+    return if (@hasField(@TypeOf(flags), name)) @field(flags, name) else false;
 }
 
 pub fn responseType(comptime Handler: type) type {
     const info = @typeInfo(Handler).@"fn";
-    const Return = info.return_type orelse @compileError("A typed handler must return an error union");
+    const Return = info.return_type orelse @compileError("A typed handler must declare a return type");
     return switch (@typeInfo(Return)) {
         .error_union => |result| result.payload,
-        else => @compileError("A typed handler must return an error union"),
+        else => Return,
     };
 }
 
@@ -50,9 +140,11 @@ pub fn hasBorrowedRequest(comptime T: type) bool {
 
 /// Calls public functions in Api by their derived route ID.
 pub fn dispatch(comptime Api: type, allocator: std.mem.Allocator, context: anytype, kind: frames.Kind, route: u32, bytes: []const u8) !void {
+    comptime validateExclusions(Api);
     inline for (@typeInfo(Api).@"struct".decls) |decl| {
         const handler = @field(Api, decl.name);
-        if (comptime @typeInfo(@TypeOf(handler)) == .@"fn") {
+        if (comptime @typeInfo(@TypeOf(handler)) == .@"fn" and !isExcluded(Api, decl.name)) {
+            comptime validate(@TypeOf(handler), decl.name);
             if (route == routeId(decl.name)) {
                 const streaming = isStream(@TypeOf(handler));
                 if (kind != (if (streaming) frames.Kind.stream_start else frames.Kind.call)) return error.InvalidOperationMode;
@@ -83,13 +175,21 @@ fn invoke(comptime handler: anytype, allocator: std.mem.Allocator, context: anyt
         @compileError("Stream requests cannot contain borrowed slices; use owned data before retaining a request");
     }
     var reader: codec.Reader = .{ .bytes = bytes };
-    const request = try reader.decode(Request);
+    const Handler = @TypeOf(handler);
+    const request: Request = if (comptime requestCount(Handler) > 1) blk: {
+        var decoded: Request = undefined;
+        inline for (@typeInfo(Request).@"struct".fields, 0..) |field, index| {
+            decoded[index] = try reader.decode(field.type);
+        }
+        break :blk decoded;
+    } else if (comptime hasRequest(Handler)) blk: {
+        const decoded = try reader.decode(Request);
+        break :blk decoded;
+    } else undefined;
+    // Even a no-input call must reject unexpected trailing bytes.
     try reader.finish();
-    const result = if (comptime @typeInfo(@TypeOf(handler)).@"fn".params.len == 2) blk: {
-        const ContextParam = @typeInfo(@TypeOf(handler)).@"fn".params[0].type orelse @compileError("Generic handler context is unsupported");
-        if (ContextParam != @TypeOf(context)) @compileError("The first handler parameter must be *dz.Context");
-        break :blk try handler(context, request);
-    } else try handler(request);
+    const raw_result = callHandler(handler, context, request);
+    const result = if (comptime @typeInfo(@TypeOf(raw_result)) == .error_union) try raw_result else raw_result;
     if (comptime isStream(@TypeOf(handler))) {
         const State = StreamState(@TypeOf(result), @TypeOf(context.*));
         const state = try allocator.create(State);
@@ -101,6 +201,30 @@ fn invoke(comptime handler: anytype, allocator: std.mem.Allocator, context: anyt
         try writer.encode(result);
         try context.complete(writer.bytes.items);
     }
+}
+
+fn callHandler(comptime handler: anytype, context: anytype, request: anytype) @typeInfo(@TypeOf(handler)).@"fn".return_type.? {
+    const Handler = @TypeOf(handler);
+    const count = comptime requestCount(Handler);
+    if (comptime count == 0) {
+        if (comptime hasContext(Handler)) return handler(context);
+        return handler();
+    }
+    if (comptime count == 1) {
+        if (comptime hasContext(Handler)) return handler(context, request);
+        return handler(request);
+    }
+    const Args = std.meta.ArgsTuple(Handler);
+    var args: Args = undefined;
+    inline for (0..@typeInfo(Args).@"struct".fields.len) |index| {
+        if (comptime hasContext(Handler) and index == 0) {
+            args[index] = context;
+        } else {
+            const request_index = comptime index - @intFromBool(hasContext(Handler));
+            args[index] = request[request_index];
+        }
+    }
+    return @call(.auto, handler, args);
 }
 
 fn StreamState(comptime Iterator: type, comptime Context: type) type {

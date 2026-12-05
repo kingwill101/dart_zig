@@ -112,6 +112,7 @@ pub const Reader = struct {
 
     /// Decodes a protocol value using the same field order as [Writer.encode].
     pub fn decode(self: *Reader, comptime T: type) !T {
+        if (T == void) return;
         if (T == protocol.Text) return .{ .bytes = try self.string() };
         if (T == []const u8) return try self.blob();
         return switch (@typeInfo(T)) {

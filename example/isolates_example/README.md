@@ -18,7 +18,7 @@ Expected output: `Isolate results: [42, 42]`.
 ## Follow the code
 
 `zig/src/handlers.zig` provides the same `add` call used by the basic calls
-example. Generation creates its typed `ZigApi.add` method. In `bin/main.dart`,
+example. Generation creates its typed `ZigApi.add(20, 22)` positional call. In `bin/main.dart`,
 two `Isolate.run` tasks each call `calculate()`. That function creates, uses,
 and closes its own session inside the isolate; no session or native handle is
 sent between isolates. The main isolate waits for both results with

@@ -23,6 +23,9 @@ layouts.
 
 Empty request values are passed as `null`. Empty call results are exposed as
 `Future<void>` rather than `Future<Null>`; their codecs encode zero bytes.
+A handler with no request parameter generates a method with no request argument.
+This differs from explicitly declaring an empty request, whose `null` argument
+is preserved for compatibility.
 
 ## Records and field order
 

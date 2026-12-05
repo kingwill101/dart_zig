@@ -9,6 +9,10 @@ Future<void> main(List<String> args) async {
       libraryName: 'fractal_flutter_example',
       zigDir: 'zig',
       optimization: Optimization.releaseFast,
-    ).run(input: input, output: output, logger: Logger('fractal_flutter_example'));
+    ).run(
+      input: input,
+      output: output,
+      logger: Logger('fractal_flutter_example'),
+    );
   });
 }

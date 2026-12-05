@@ -34,9 +34,21 @@ code safely.
 ## Stop external producers
 
 If your application starts native producers outside the session's workers,
-provide `stopExternal` when creating the session. Stop and join those producers
-before session storage is freed. A failed stop or cleanup retains storage
-rather than freeing memory that external code might still use.
+register their stop-and-join operation with `session.cleanup.defer` as soon as
+you acquire them:
+
+```dart
+session.cleanup.defer(() async {
+  await stopAndJoinProducers();
+});
+```
+
+Here `stopAndJoinProducers` is an application-provided operation. Cleanup runs
+after session admission stops and before runtime storage is freed. A failed
+stop or cleanup retains storage rather than freeing memory that external code
+might still use. Cleanup must not submit new session calls or await work that
+requires such calls to succeed. A cleanup callback must not await
+`session.close()` itself: that future waits for the callback to finish.
 
 ## Coordinate cleanup and restart
 

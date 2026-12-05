@@ -1,5 +1,43 @@
-## 0.1.0
+## 0.1.0-alpha.2
 
+- Refresh the examples for the current APIs and add `tool/verify_examples.sh`
+  to regenerate every example and verify native, Web/Wasm, and Flutter builds.
+- Select a typed API module with `dart_zig.source` in `pubspec.yaml`; newly
+  initialized native/Web builds share that selection with generation.
+- Exclude public Zig helpers with `dart_zig_options.exclude`, consistently
+  across metadata generation and runtime dispatch.
+- Simplify Zig authoring with zero-input and context-only handlers, plain return
+  values, typed `dz.events.define` declarations, and `context.emit(event, value)`.
+  Use `context.emitWithAttachment` when an event includes binary data.
+  Existing explicit empty requests, error returns, and event specifications remain supported.
+- Support handlers with multiple inputs as positional request records exposed to
+  Dart by stable names such as `arg0` and `arg1`; Zig reflection does not expose
+  parameter names. Single request-struct handlers retain their existing API.
+- Add `SignalEndpoint.values` for decoded metadata with automatic pack disposal.
+- Document the Zig authoring contract and report unsupported message field paths.
+- Add `NativeBuffer.asOwnedView()` for shared byte views that remain valid after
+  the originating buffer and session close. Native views retain a reference
+  released by the typed-list finalizer; borrowed `view` behavior is unchanged.
+- **Breaking:** regenerate every application's bindings when upgrading, including
+  bridge-only applications. `RuntimeBindings` now requires
+  `bufferFinalizerFunction`; older generated adapters will not compile.
+- Verify vendored Dart API checksums against a recorded immutable SDK snapshot.
+- Exercise closed-port and receiving-isolate-exit cleanup with the real Dart VM.
+- Make external-producer bridge shutdown safe against reentrant close calls.
+- Reorganize the README and document native-thread integration and ownership.
+
+## 0.1.0-alpha.1
+
+Initial alpha release. APIs and generated bindings may change before a stable
+release. Requires Dart 3.13 and Zig 0.15.2 or 0.16.0.
+
+- Use hosted `native_toolchain_zig: ^0.3.0` instead of the Git fork.
+- Group advanced session limits in `SessionOptions`. Generated `createSession`
+  accepts `options` and `onDiagnostic`; custom transports use `NativeSession`
+  directly, and external producer shutdown can register with `session.cleanup`.
+- Keep repeated and reentrant session shutdown on a single close future.
+- Initialize portable Zig dependencies through a project-local source cache,
+  refreshed from the resolved Dart package during generation and native builds.
 - Generate typed Dart calls, streams, signals, and state endpoints from Zig
   handlers and message declarations.
 - Run native work through sessions with worker queues, cooperative cancellation,

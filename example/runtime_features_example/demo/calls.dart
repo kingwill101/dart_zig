@@ -8,8 +8,13 @@ Future<void> main() async {
   final session = createSession();
   try {
     final api = FeatureApi(session);
-    print('Synchronous sum: ${api.sumSync(20, 22)}');
-    print('Asynchronous sum: ${await api.sum(const SumArgs(a: 20, b: 22))}');
+    final synchronous = api.sumSync(20, 22);
+    final asynchronous = await api.sum(const SumArgs(a: 20, b: 22));
+    if (synchronous != 42 || asynchronous != 42) {
+      throw StateError('Runtime call results did not match');
+    }
+    print('Synchronous sum: $synchronous');
+    print('Asynchronous sum: $asynchronous');
   } finally {
     await session.close();
   }

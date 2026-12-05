@@ -49,6 +49,7 @@ generated handler route used for ordinary applications.
 | `demo/callbacks.dart` | Async Dart callbacks |
 | `demo/native_objects.dart` | Session-owned handles |
 | `demo/owned_buffers.dart` | Buffer ownership and release |
+| `demo/owned_views.dart` | Independently retained views after buffer/session disposal |
 | `demo/collections.dart` | Maps, sets, arrays, tuples, models, and unions |
 | `demo/errors_and_cancellation.dart` | Errors, cancellation, and deadlines |
 | `demo/cleanup_and_restart.dart` | Ordered cleanup and restart |
@@ -56,6 +57,7 @@ generated handler route used for ordinary applications.
 | `demo/in_memory.dart` | Injectable transport |
 | `demo/overflow_policies.dart` | Bounded coalescing |
 | `demo/isolates.dart` | Independent VM isolates |
+| `demo/native_lifecycle.dart` | VM initialization, closed ports, and isolate-exit cleanup |
 | `demo/backend_injection.dart` | Application-owned native asset adapter |
 
 `bin/main.dart` runs the portable examples. For Web, run

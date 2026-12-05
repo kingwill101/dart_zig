@@ -7,15 +7,97 @@ import 'package:dart_zig/dart_zig.dart';
 final class ZigApi {
   /// Binds all routes to one native session.
   ZigApi(NativeSession session)
-    : attachments = SignalEndpoint(
+    : _publish = session
+          .callEndpoint<
+            ({({String label, Uint8List tag}) message, Uint8List binary}),
+            Null
+          >(
+            route: 264247304,
+            input: const PublishRequestCodec(),
+            output: const PublishResponseCodec(),
+          ),
+      attachments = SignalEndpoint(
         session,
         441736833,
         const _AttachmentsCodec(),
         state: false,
       );
 
+  /// Stable route ID for the Zig publish handler.
+  static const int publishRoute = 264247304;
+  final CallEndpoint<
+    ({({String label, Uint8List tag}) message, Uint8List binary}),
+    Null
+  >
+  _publish;
+
+  /// Invokes the Zig publish route.
+  Future<void> publish(
+    ({({String label, Uint8List tag}) message, Uint8List binary}) request, {
+    Duration? timeout,
+  }) => _publish.call(request, timeout: timeout);
+
+  /// Starts a cancellable publish call.
+  TypedCall<void> startPublish(
+    ({({String label, Uint8List tag}) message, Uint8List binary}) request, {
+    Duration? timeout,
+  }) => _publish.start(request, timeout: timeout);
+
   /// Signal endpoint for the Zig attachments route.
   final SignalEndpoint<({String label, Uint8List tag})> attachments;
+}
+
+final class PublishRequestCodec
+    implements
+        BinaryCodec<
+          ({({String label, Uint8List tag}) message, Uint8List binary})
+        > {
+  /// Encodes and decodes the Zig publish request.
+  const PublishRequestCodec();
+  @override
+  Uint8List encode(
+    ({({String label, Uint8List tag}) message, Uint8List binary}) value,
+  ) {
+    final writer = BinaryWriter();
+    writer.string(value.message.label);
+    writer.bytes(value.message.tag);
+    writer.bytes(value.binary);
+    return writer.finish();
+  }
+
+  @override
+  ({({String label, Uint8List tag}) message, Uint8List binary}) decode(
+    Uint8List bytes,
+  ) {
+    final reader = BinaryReader(bytes);
+    final value = (
+      message: (
+        label: reader.string(),
+        tag: Uint8List.fromList(reader.bytes()),
+      ),
+      binary: Uint8List.fromList(reader.bytes()),
+    );
+    reader.finish();
+    return value;
+  }
+}
+
+final class PublishResponseCodec implements BinaryCodec<Null> {
+  /// Encodes and decodes the Zig publish response.
+  const PublishResponseCodec();
+  @override
+  Uint8List encode(Null value) {
+    final writer = BinaryWriter();
+    return writer.finish();
+  }
+
+  @override
+  Null decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = null;
+    reader.finish();
+    return value;
+  }
 }
 
 final class _AttachmentsCodec

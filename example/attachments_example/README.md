@@ -4,7 +4,7 @@ This standalone project sends typed text and byte metadata with a separate
 binary attachment. Its Zig event declaration generates the Dart codec and
 endpoint. Its field name supplies the stable route ID. Two Dart listeners
 receive independent attachment leases, so disposing one does not invalidate
-the other. The shared handler dispatcher validates and relays the typed frame.
+the other. A Zig handler emits the event through `context.emitWithAttachment`.
 
 ## Run
 
@@ -21,19 +21,20 @@ The output shows the `image` label, the two-byte tag, and the attachment
 
 ## Follow the code
 
-- `zig/src/handlers.zig` declares `AttachmentMessage` and the `attachments`
-  signal event. There is no custom Zig handler for this example.
-- Generation creates `ZigApi.attachments` and its message codec.
-- `bin/main.dart` subscribes twice before calling `endpoint.send`, then reads
+- `zig/src/handlers.zig` declares `AttachmentMessage`, a bound `attachments`
+  signal, and the `publish` handler that emits it.
+- Generation creates `ZigApi.publish`, `ZigApi.attachments`, and their codecs.
+- `bin/main.dart` subscribes twice before calling `api.publish`, then reads
   the message and attachment from each signal pack.
 
 ```dart
-final endpoint = ZigApi(session).attachments;
+final api = ZigApi(session);
+final endpoint = api.attachments;
 final next = endpoint.stream.first;
-await endpoint.send(
-  (label: 'image', tag: Uint8List.fromList([1, 2])),
+await api.publish((
+  message: (label: 'image', tag: Uint8List.fromList([1, 2])),
   binary: Uint8List.fromList([3, 1, 4]),
-);
+));
 final pack = await next;
 print(pack.attachment.view);
 pack.dispose();

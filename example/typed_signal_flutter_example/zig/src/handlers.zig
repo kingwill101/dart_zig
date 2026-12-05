@@ -5,16 +5,13 @@ pub const MyMessage = struct {
     otherBool: bool,
 };
 
-pub const events = .{
-    .myMessage = .{
-        .kind = dz.protocol.RouteKind.signal,
-        .message = MyMessage,
-    },
-};
+pub const events = dz.events.define(.{
+    .myMessage = dz.signal(MyMessage),
+});
 
 pub fn publish(context: *dz.Context, number: i32) !void {
-    try dz.events.emit(context, events, .myMessage, MyMessage{
+    try context.emit(events.myMessage, MyMessage{
         .currentNumber = number,
         .otherBool = @mod(number, 2) != 0,
-    }, &.{});
+    });
 }

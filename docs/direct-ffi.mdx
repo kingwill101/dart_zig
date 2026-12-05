@@ -23,8 +23,8 @@ Add `hooks`, `logging`, and `native_toolchain_zig` to the application's
 `pubspec.yaml`. Create a `zig/` package with `zig init`; its `build.zig`
 should compile a dynamic library rooted at `src/exports.zig` and install it.
 The [complete setup](https://github.com/kingwill101/dart_zig/blob/main/doc/generation.md#direct-ffi)
-includes the dependency versions, build file, and hook; it uses this repository's
-`cimport-generator-wip` tooling fork.
+includes the dependency versions, build file, and hook; it uses the hosted
+`native_toolchain_zig` 0.3.0 release.
 
 Export a C ABI function from `zig/src/exports.zig`:
 

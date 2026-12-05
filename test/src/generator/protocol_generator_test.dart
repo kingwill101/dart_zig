@@ -6,6 +6,179 @@ import 'package:test/test.dart';
 
 void main() {
   group('generateProtocol', () {
+    Future<Directory> projectFor(String source) async {
+      final project = await Directory.systemTemp.createTemp(
+        'dart_zig_handlers_',
+      );
+      addTearDown(() => project.delete(recursive: true));
+      final file = File('${project.path}/zig/src/handlers.zig');
+      await file.parent.create(recursive: true);
+      await file.writeAsString(source);
+      return project;
+    }
+
+    Future<void> generate(Directory project) async {
+      final library = await Isolate.resolvePackageUri(
+        Uri.parse('package:dart_zig/dart_zig.dart'),
+      );
+      await generateProtocol(
+        project: project,
+        sharedZigDir: Directory.fromUri(library!.resolve('../zig/')),
+      );
+    }
+
+    test(
+      'bound events generate exactly the same routes as legacy specs',
+      () async {
+        const fields = '''
+  .notifications = dz.signal(dz.protocol.Text),
+  .updates = dz.state(u32),
+  .legacy = .{ .id = 77, .kind = dz.protocol.RouteKind.signal, .message = bool },
+  .highId = .{ .id = 4294967282, .kind = dz.protocol.RouteKind.signal, .message = u8 },
+''';
+        Future<String> sourceFor(String declaration) async {
+          final project = await projectFor(
+            'const dz = @import("dart_zig");\n'
+            'pub const events = $declaration;\n',
+          );
+          await generate(project);
+          return File('${project.path}/lib/src/generated/api.g.dart')
+              .readAsString();
+        }
+
+        final legacy = await sourceFor('.{$fields}');
+        final bound = await sourceFor('dz.events.define(.{$fields})');
+        expect(bound, legacy);
+      },
+    );
+
+    test('bound events reject duplicate and zero IDs', () async {
+      final project = await projectFor('''
+const dz = @import("dart_zig");
+pub const events = dz.events.define(.{
+  .bad = .{ .id = 0, .kind = dz.protocol.RouteKind.signal, .message = bool },
+});
+''');
+      await expectLater(
+        generate(project),
+        throwsA(
+          isA<ProcessException>().having(
+            (e) => e.message,
+            'message',
+            contains('Invalid event route ID for bad'),
+          ),
+        ),
+      );
+      final duplicate = await projectFor('''
+const dz = @import("dart_zig");
+pub const events = dz.events.define(.{
+  .first = .{ .id = 77, .kind = dz.protocol.RouteKind.signal, .message = bool },
+  .second = .{ .id = 77, .kind = dz.protocol.RouteKind.state, .message = u32 },
+});
+''');
+      await expectLater(
+        generate(duplicate),
+        throwsA(
+          isA<ProcessException>().having(
+            (e) => e.message,
+            'message',
+            contains('Duplicate event route ID for second'),
+          ),
+        ),
+      );
+    });
+
+    test('bound event tables support empty and larger schemas', () async {
+      for (final count in [0, 50]) {
+        final fields = List.generate(
+          count,
+          (i) => '.event$i = dz.signal(u8),',
+        ).join('\n');
+        final project = await projectFor('''
+const dz = @import("dart_zig");
+pub const events = dz.events.define(.{$fields});
+pub fn health() bool { return true; }
+''');
+        await generate(project);
+        final generated = await File(
+          '${project.path}/lib/src/generated/api.g.dart',
+        ).readAsString();
+        expect(generated, contains('Future<bool> health('));
+        expect(
+          RegExp('final SignalEndpoint<int>').allMatches(generated).length,
+          count,
+        );
+      }
+    });
+
+    test('omits only genuinely absent request parameters', () async {
+      final project = await projectFor('''
+const dz = @import("dart_zig");
+pub fn health() bool { return true; }
+pub fn fail() !void { return error.Deliberate; }
+pub fn noop() void {}
+pub fn contextual(context: *dz.Context) !bool { try context.check(); return true; }
+pub fn scalar(value: u8) u8 { return value; }
+pub fn explicit(_: dz.protocol.Empty) void {}
+pub fn values() Values { return .{}; }
+pub const Values = struct {
+    pub const Item = u8;
+    pub fn next(_: *Values) !?Item { return null; }
+};
+''');
+      await generate(project);
+      final source = await File('${project.path}/lib/src/generated/api.g.dart')
+          .readAsString();
+      expect(source, contains('Future<bool> health({Duration? timeout})'));
+      expect(
+        source,
+        contains('TypedCall<bool> startHealth({Duration? timeout})'),
+      );
+      expect(source, contains('Future<void> noop({Duration? timeout})'));
+      expect(source, contains('Future<void> fail({Duration? timeout})'));
+      expect(source, contains('Future<bool> contextual({Duration? timeout})'));
+      expect(source, contains('Future<int> scalar(int request'));
+      expect(source, contains('Future<void> explicit(Null request'));
+      expect(source, contains('Stream<int> values({Duration? timeout})'));
+    });
+
+    test(
+      'unsupported nested types identify their declaration and field',
+      () async {
+        final project = await projectFor('''
+pub const Request = struct { child: struct { value: ?u8 } };
+pub fn bad(_: Request) void {}
+''');
+        await expectLater(
+          generate(project),
+          throwsA(
+            isA<ProcessException>().having(
+              (error) => error.message,
+              'message',
+              contains('bad.request.child.value'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('invalid signatures identify the handler', () async {
+      final project = await projectFor(
+        'const dz = @import("dart_zig"); '
+        'pub fn bad(a: u8, context: *dz.Context) u8 { _ = context; return a; }',
+      );
+      await expectLater(
+        generate(project),
+        throwsA(
+          isA<ProcessException>().having(
+            (error) => error.message,
+            'message',
+            contains('Invalid handler bad'),
+          ),
+        ),
+      );
+    });
+
     test('supports empty request, response, and nested structs', () async {
       final library = await Isolate.resolvePackageUri(
         Uri.parse('package:dart_zig/dart_zig.dart'),
@@ -30,6 +203,7 @@ pub fn ping(_: Empty) !Empty {
 pub fn nested(_: Nested) !Empty {
     return .{};
 }
+
 ''');
 
       await generateProtocol(project: project, sharedZigDir: sharedZigDir);

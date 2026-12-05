@@ -91,6 +91,20 @@ final class SignalEndpoint<T> {
   final _errors = StreamController<Object>.broadcast();
   bool _closed = false;
   Stream<SignalPack<T>> get stream => _bus.stream;
+
+  /// Decoded message values without attachment ownership.
+  ///
+  /// Releases each delivered pack before forwarding its Dart-owned message.
+  /// Use [stream] instead when the attachment is needed. Values retain the same
+  /// replay, pause, overflow, and cancellation behavior as [stream]; decoding
+  /// and one-way handler failures are still reported through [errors].
+  Stream<T> get values => stream.map((pack) {
+    try {
+      return pack.message;
+    } finally {
+      pack.dispose();
+    }
+  });
   Stream<Object> get errors => _errors.stream;
   SignalPack<T>? get latest => _bus.latest;
   int get dropped => _bus.overflowCount;

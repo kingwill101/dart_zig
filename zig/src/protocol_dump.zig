@@ -16,12 +16,12 @@ pub fn write(writer: anytype) !void {
         });
         if (comptime kind == .signal or kind == .state) {
             try writer.writeAll(",\"message\":");
-            try type_dump.write(writer, route.message);
+            try type_dump.writeAt(writer, route.message, field.name ++ ".message");
         } else {
             try writer.writeAll(",\"request\":");
-            try type_dump.write(writer, route.request);
+            try type_dump.writeAt(writer, route.request, field.name ++ ".request");
             try writer.writeAll(",\"response\":");
-            try type_dump.write(writer, route.response);
+            try type_dump.writeAt(writer, route.response, field.name ++ ".response");
         }
         try writer.writeAll("}");
     }

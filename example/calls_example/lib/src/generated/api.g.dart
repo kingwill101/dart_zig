@@ -7,28 +7,140 @@ import 'package:dart_zig/dart_zig.dart';
 final class ZigApi {
   /// Binds all routes to one native session.
   ZigApi(NativeSession session)
-    : _add = session.callEndpoint<({int a, int b}), int>(
+    : _health = session.callEndpoint<Null, bool>(
+        route: 1805184399,
+        input: const HealthRequestCodec(),
+        output: const HealthResponseCodec(),
+      ),
+      _add = session.callEndpoint<({int arg0, int arg1}), int>(
         route: 993596020,
         input: const AddRequestCodec(),
         output: const AddResponseCodec(),
+      ),
+      _addRecord = session.callEndpoint<({int a, int b}), int>(
+        route: 2371498817,
+        input: const AddRecordRequestCodec(),
+        output: const AddRecordResponseCodec(),
       );
+
+  /// Stable route ID for the Zig health handler.
+  static const int healthRoute = 1805184399;
+  final CallEndpoint<Null, bool> _health;
+
+  /// Invokes the Zig health route.
+  Future<bool> health({Duration? timeout}) =>
+      _health.call(null, timeout: timeout);
+
+  /// Starts a cancellable health call.
+  TypedCall<bool> startHealth({Duration? timeout}) =>
+      _health.start(null, timeout: timeout);
 
   /// Stable route ID for the Zig add handler.
   static const int addRoute = 993596020;
-  final CallEndpoint<({int a, int b}), int> _add;
+  final CallEndpoint<({int arg0, int arg1}), int> _add;
 
   /// Invokes the Zig add route.
-  Future<int> add(({int a, int b}) request, {Duration? timeout}) =>
-      _add.call(request, timeout: timeout);
+  Future<int> add(int arg0, int arg1, {Duration? timeout}) =>
+      _add.call((arg0: arg0, arg1: arg1), timeout: timeout);
 
   /// Starts a cancellable add call.
-  TypedCall<int> startAdd(({int a, int b}) request, {Duration? timeout}) =>
-      _add.start(request, timeout: timeout);
+  TypedCall<int> startAdd(int arg0, int arg1, {Duration? timeout}) =>
+      _add.start((arg0: arg0, arg1: arg1), timeout: timeout);
+
+  /// Stable route ID for the Zig addRecord handler.
+  static const int addRecordRoute = 2371498817;
+  final CallEndpoint<({int a, int b}), int> _addRecord;
+
+  /// Invokes the Zig addRecord route.
+  Future<int> addRecord(({int a, int b}) request, {Duration? timeout}) =>
+      _addRecord.call(request, timeout: timeout);
+
+  /// Starts a cancellable addRecord call.
+  TypedCall<int> startAddRecord(
+    ({int a, int b}) request, {
+    Duration? timeout,
+  }) => _addRecord.start(request, timeout: timeout);
 }
 
-final class AddRequestCodec implements BinaryCodec<({int a, int b})> {
+final class HealthRequestCodec implements BinaryCodec<Null> {
+  /// Encodes and decodes the Zig health request.
+  const HealthRequestCodec();
+  @override
+  Uint8List encode(Null value) {
+    final writer = BinaryWriter();
+    return writer.finish();
+  }
+
+  @override
+  Null decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = null;
+    reader.finish();
+    return value;
+  }
+}
+
+final class HealthResponseCodec implements BinaryCodec<bool> {
+  /// Encodes and decodes the Zig health response.
+  const HealthResponseCodec();
+  @override
+  Uint8List encode(bool value) {
+    final writer = BinaryWriter();
+    writer.boolean(value);
+    return writer.finish();
+  }
+
+  @override
+  bool decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = reader.boolean();
+    reader.finish();
+    return value;
+  }
+}
+
+final class AddRequestCodec implements BinaryCodec<({int arg0, int arg1})> {
   /// Encodes and decodes the Zig add request.
   const AddRequestCodec();
+  @override
+  Uint8List encode(({int arg0, int arg1}) value) {
+    final writer = BinaryWriter();
+    writer.i64(value.arg0);
+    writer.i64(value.arg1);
+    return writer.finish();
+  }
+
+  @override
+  ({int arg0, int arg1}) decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = (arg0: reader.i64(), arg1: reader.i64());
+    reader.finish();
+    return value;
+  }
+}
+
+final class AddResponseCodec implements BinaryCodec<int> {
+  /// Encodes and decodes the Zig add response.
+  const AddResponseCodec();
+  @override
+  Uint8List encode(int value) {
+    final writer = BinaryWriter();
+    writer.i64(value);
+    return writer.finish();
+  }
+
+  @override
+  int decode(Uint8List bytes) {
+    final reader = BinaryReader(bytes);
+    final value = reader.i64();
+    reader.finish();
+    return value;
+  }
+}
+
+final class AddRecordRequestCodec implements BinaryCodec<({int a, int b})> {
+  /// Encodes and decodes the Zig addRecord request.
+  const AddRecordRequestCodec();
   @override
   Uint8List encode(({int a, int b}) value) {
     final writer = BinaryWriter();
@@ -46,9 +158,9 @@ final class AddRequestCodec implements BinaryCodec<({int a, int b})> {
   }
 }
 
-final class AddResponseCodec implements BinaryCodec<int> {
-  /// Encodes and decodes the Zig add response.
-  const AddResponseCodec();
+final class AddRecordResponseCodec implements BinaryCodec<int> {
+  /// Encodes and decodes the Zig addRecord response.
+  const AddRecordResponseCodec();
   @override
   Uint8List encode(int value) {
     final writer = BinaryWriter();

@@ -23,7 +23,7 @@ registration order, and `Generation 2: 3`.
 Cancelling the parent forwards the reason to the child. `CleanupScope.run`
 registers two cleanup actions and runs the second one first when the scope
 ends. `RestartableResource` owns a native session: two calls to `restart()`
-replace it, and the generated `ZigApi.add` call confirms generation 2 works.
+replace it, and the generated positional `ZigApi.add(1, 2)` call confirms generation 2 works.
 
 The Zig side in `zig/src/handlers.zig` is deliberately small so the example
 focuses on Dart-side lifecycle control. `owner.close()` releases the final

@@ -57,6 +57,30 @@ final class NativeBuffer implements Finalizable {
     return _managed ?? _data.asTypedList(length);
   }
 
+  /// Returns a view with an independent native reference.
+  ///
+  /// It aliases writable memory and keeps the entire allocation alive after
+  /// this buffer or its session is disposed. The reference is released when
+  /// the view is garbage-collected, at a nondeterministic time. Use [copy] for
+  /// independent Dart-owned bytes, or [retain] for an explicitly disposable lease.
+  Uint8List asOwnedView() {
+    if (_disposed) throw StateError('Native buffer is disposed');
+    final managed = _managed;
+    if (managed != null) return managed;
+    final owner = _owner;
+    bindings!.dz_buffer_retain(owner);
+    try {
+      return _data.asTypedList(
+        length,
+        finalizer: bindings!.bufferFinalizerFunction,
+        token: owner,
+      );
+    } catch (_) {
+      bindings!.dz_buffer_release(owner);
+      rethrow;
+    }
+  }
+
   /// Retains an independent lease; disposing either lease leaves the other valid.
   NativeBuffer retain() {
     if (_disposed) throw StateError('Native buffer is disposed');

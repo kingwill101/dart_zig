@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:dart_zig/src/generator/backend_generator.dart';
+import 'package:dart_zig/src/generator/api_source.dart';
+import 'package:dart_zig/build.dart';
 import 'package:dart_zig/src/generator/project_initializer.dart';
 import 'package:dart_zig/src/generator/protocol_generator.dart';
 import 'package:dart_zig/src/generator/public_entrypoint_generator.dart';
@@ -9,6 +11,15 @@ import 'package:native_toolchain_zig/native_toolchain_zig.dart';
 
 /// Initializes a project or generates its Dart bindings from Zig exports.
 Future<void> main(List<String> arguments) async {
+  try {
+    await _run(arguments);
+  } on FormatException catch (error) {
+    stderr.writeln(error.message);
+    exitCode = 65;
+  }
+}
+
+Future<void> _run(List<String> arguments) async {
   if (arguments.length != 1 ||
       !const {'init', 'generate'}.contains(arguments.single)) {
     stderr.writeln('Usage: dart run dart_zig:dart_zig <init|generate>');
@@ -17,6 +28,7 @@ Future<void> main(List<String> arguments) async {
   }
 
   final project = Directory.current.absolute;
+  configuredHandlerSource(project); // Validate configuration before writing.
   final name = _packageName(project);
   const rootSource = 'src/exports.zig';
   final ffiOutput = name == 'dart_zig'
@@ -30,16 +42,22 @@ Future<void> main(List<String> arguments) async {
 
   if (arguments.single == 'init') {
     try {
-      initializeProject(
-        project: project,
-        packageName: name,
-        sharedZigDir: sharedZigDir,
-      );
+      initializeProject(project: project, packageName: name);
     } on StateError catch (error) {
       stderr.writeln(error.message);
       exitCode = 1;
       return;
     }
+  }
+
+  if (name != 'dart_zig') resolveApiSource(project);
+  refreshManagedSourceConfig(project);
+  final manifest = File('${project.path}/zig/build.zig.zon');
+  if (manifest.existsSync() &&
+      manifest.readAsStringSync().contains(
+        '.path = "../.dart_tool/dart_zig/zig"',
+      )) {
+    await prepareZigSources(project: project);
   }
 
   final assetId = 'package:$name/$name.dart';

@@ -23,7 +23,7 @@
     {
       "group": "Communication",
       "pages": [
-        { "title": "Handlers and events", "href": "/handlers-and-events" },
+        { "title": "Write your Zig API", "href": "/handlers-and-events" },
         { "title": "Calls", "href": "/calls" },
         { "title": "Signals and state", "href": "/signals-and-state" },
         { "title": "Streams", "href": "/streams" },

@@ -5,6 +5,7 @@ const buffers = @import("buffer.zig");
 const frames = @import("frame.zig");
 const handles = @import("handles.zig");
 const events = @import("event.zig");
+const typed_events = @import("events.zig");
 const CancellationToken = @import("cancellation.zig").CancellationToken;
 const Frame = frames.Frame;
 fn isTerminal(kind: frames.Kind) bool {
@@ -81,6 +82,14 @@ pub const Context = struct {
     }
     pub fn signal(self: *Context, route: u32, bytes: []const u8) !void {
         try self.send(.signal, route, 0, bytes);
+    }
+    /// Emits a value through a descriptor from events.define; does not retain it.
+    pub fn emit(self: *Context, comptime route: anytype, message: route.message) !void {
+        return self.emitWithAttachment(route, message, &.{});
+    }
+    /// Copies metadata and attachment into a bounded output frame.
+    pub fn emitWithAttachment(self: *Context, comptime route: anytype, message: route.message, bytes: []const u8) !void {
+        return typed_events.emitTyped(self, route.id, message, bytes);
     }
     pub fn callback(self: *Context, callback_id: u32, bytes: []const u8) !void {
         if (self.task.one_way) return error.InvalidOperationMode;

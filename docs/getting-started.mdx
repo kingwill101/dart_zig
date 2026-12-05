@@ -20,19 +20,15 @@ short synchronous native function, see [direct FFI](/direct-ffi).
 
 ## 1. Add dependencies
 
-Until `dart_zig` is published, point the Dart dependency at a local checkout:
+Pin the alpha release while evaluating the API:
 
 ```yaml
 dependencies:
-  dart_zig:
-    path: /path/to/dart_zig
+  dart_zig: 0.1.0-alpha.2
   ffi: ^2.2.0
   hooks: ^2.2.0
   logging: ^1.3.0
-  native_toolchain_zig:
-    git:
-      url: https://github.com/kingwill101/native_toolchain_zig.dart.git
-      ref: cimport-generator-wip
+  native_toolchain_zig: ^0.3.0
 ```
 
 ## 2. Initialize the Zig project
@@ -44,13 +40,15 @@ dart pub get
 dart run dart_zig:dart_zig init
 ```
 
-`init` creates `zig/build.zig.zon`, `zig/build.zig`, `zig/src/handlers.zig`, and
-`hook/build.dart`, then generates Dart bindings for your package. It stops
+`init` creates `zig/build.zig.zon`, `zig/build.zig`, `zig/dart_zig_config.g.zig`,
+`zig/src/handlers.zig`, and `hook/build.dart`, then generates Dart bindings for your package. It stops
 instead of replacing any of those files if they already exist. For an existing
 Zig project, follow the
 [manual session setup](https://github.com/kingwill101/dart_zig/blob/main/doc/generation.md#session-setup)
 and then run `dart run dart_zig:dart_zig generate`. The generated Zig dependency
-points to the same local checkout as your Dart dependency.
+points to `.dart_tool/dart_zig/zig`, a project-local source cache populated from
+the resolved Dart package. Generation and the generated build hook refresh it.
+Do not commit `.dart_tool/`; a fresh clone rebuilds the cache automatically.
 
 If the package has a `web/` directory, generation also builds
 `web/<package_name>.wasm` and writes a conditional session factory. A Flutter

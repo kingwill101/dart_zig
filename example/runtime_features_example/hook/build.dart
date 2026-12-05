@@ -8,6 +8,10 @@ Future<void> main(List<String> args) async {
       assetName: 'runtime_features_example.dart',
       libraryName: 'runtime_features_example',
       zigDir: 'zig',
-    ).run(input: input, output: output, logger: Logger('runtime_features_example'));
+    ).run(
+      input: input,
+      output: output,
+      logger: Logger('runtime_features_example'),
+    );
   });
 }

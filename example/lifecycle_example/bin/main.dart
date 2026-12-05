@@ -1,7 +1,7 @@
 import 'package:lifecycle_example/lifecycle_example.dart';
 
 Future<int> sum(NativeSession session) async {
-  return ZigApi(session).add((a: 1, b: 2));
+  return ZigApi(session).add(1, 2);
 }
 
 Future<void> main() async {
@@ -23,7 +23,13 @@ Future<void> main() async {
   try {
     await owner.restart();
     final current = await owner.restart();
-    print('Generation ${owner.generation}: ${await sum(current)}');
+    final result = await sum(current);
+    if (owner.generation != 2 || result != 3) {
+      throw StateError(
+        'Replacement session failed: ${owner.generation}, $result',
+      );
+    }
+    print('Generation ${owner.generation}: $result');
   } finally {
     await owner.close();
   }

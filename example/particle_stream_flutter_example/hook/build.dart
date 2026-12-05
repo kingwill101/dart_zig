@@ -9,6 +9,10 @@ Future<void> main(List<String> args) async {
       libraryName: 'particle_stream_flutter_example',
       zigDir: 'zig',
       optimization: Optimization.releaseFast,
-    ).run(input: input, output: output, logger: Logger('particle_stream_flutter_example'));
+    ).run(
+      input: input,
+      output: output,
+      logger: Logger('particle_stream_flutter_example'),
+    );
   });
 }

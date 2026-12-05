@@ -7,10 +7,7 @@ Future<void> main() async {
   await initializeZig();
   final session = createSession();
   try {
-    final counter = await NativeCounter.open(
-      FeatureApi(session),
-      initial: 10,
-    );
+    final counter = await NativeCounter.open(FeatureApi(session), initial: 10);
     try {
       print('Counter: ${await counter.add(5)}');
       print('Counter: ${await counter.add(-2)}');

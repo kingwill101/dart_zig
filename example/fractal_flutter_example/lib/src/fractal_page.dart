@@ -64,7 +64,9 @@ class _FractalPageState extends State<FractalPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       try {
-        final session = createSession(workers: 4);
+        final session = createSession(
+          options: const SessionOptions(workers: 4),
+        );
         _session = session;
         _api = ZigApi(session);
         unawaited(_render());

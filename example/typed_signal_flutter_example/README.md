@@ -8,8 +8,9 @@ route. The Zig handler then emits the typed signal to the same session.
 The event and message type live in `zig/src/handlers.zig`. Flutter imports
 `lib/src/generated/generated.dart` for `ZigApi`, `createSession`, and the
 runtime API. The generated endpoint and codecs live beside that entrypoint.
-The Flutter stream converts each signal pack to a Dart record and disposes the
-pack after reading it. The session closes when the page is disposed.
+Flutter listens to `_api.myMessage.values`, which exposes plain message records
+and manages the underlying signal packs for the listener. The session closes
+when the page is disposed.
 
 ## Run
 
@@ -32,8 +33,8 @@ Choose another available native device with `flutter devices`.
 derived from whether that number is odd. Generation creates `ZigApi.publish`,
 `ZigApi.myMessage`, and the message codec. `lib/main.dart` initializes Zig,
 opens a session, and calls `publish` when the button is pressed. The
-`StreamBuilder` displays each received record. The page disposes received
-signal packs and closes its session when removed.
+`StreamBuilder` listens to the `.values` stream and displays each received
+record. The page closes its session when removed.
 
 After changing the Zig handler or event declarations, run
 `dart run dart_zig:dart_zig generate`. That command refreshes the typed API,

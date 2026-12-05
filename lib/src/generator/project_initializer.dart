@@ -1,21 +1,42 @@
 import 'dart:io';
 
+import 'api_source.dart';
+
 /// Creates the native files needed by a Dart package using dart_zig.
 void initializeProject({
   required Directory project,
   required String packageName,
-  required Directory sharedZigDir,
 }) {
-  const paths = [
+  final handlerSource =
+      configuredHandlerSource(project) ?? defaultHandlerSource;
+  final paths = [
     'zig/build.zig.zon',
     'zig/build.zig',
-    'zig/src/handlers.zig',
+    handlerSource,
+    managedSourceConfig,
     'hook/build.dart',
   ];
+  // Check every parent before writing any file, including parents of the
+  // configurable source. A leaf-only check can follow directory symlinks.
+  for (final path in paths) {
+    final segments = path.split('/');
+    var parent = project.path;
+    for (final segment in segments.take(segments.length - 1)) {
+      parent = '$parent/$segment';
+      final type = FileSystemEntity.typeSync(parent, followLinks: false);
+      if (type != FileSystemEntityType.notFound &&
+          type != FileSystemEntityType.directory) {
+        throw StateError('Refusing to write through non-directory $parent');
+      }
+    }
+  }
   final existing = paths
       .where(
         (path) =>
-            FileSystemEntity.typeSync('${project.path}/$path') !=
+            FileSystemEntity.typeSync(
+              '${project.path}/$path',
+              followLinks: false,
+            ) !=
             FileSystemEntityType.notFound,
       )
       .toList();
@@ -26,13 +47,13 @@ void initializeProject({
     );
   }
 
-  final zigDir = Directory('${project.path}/zig');
-  final dependencyPath = _relativePath(zigDir, sharedZigDir);
+  const dependencyPath = '../.dart_tool/dart_zig/zig';
   final fingerprint = _fingerprint(packageName);
   final files = <String, String>{
     'zig/build.zig.zon': _zon(packageName, fingerprint, dependencyPath),
     'zig/build.zig': _build(packageName),
-    'zig/src/handlers.zig': _handlers,
+    handlerSource: _handlers,
+    managedSourceConfig: sourceConfigContents(handlerSource),
     'hook/build.dart': _hook(packageName),
   };
 
@@ -42,25 +63,6 @@ void initializeProject({
     file.writeAsStringSync(entry.value);
     stdout.writeln('Created ${entry.key}');
   }
-}
-
-String _relativePath(Directory from, Directory to) {
-  final source = from.absolute.uri.pathSegments
-      .where((part) => part.isNotEmpty)
-      .toList();
-  final target = to.absolute.uri.pathSegments
-      .where((part) => part.isNotEmpty)
-      .toList();
-  var shared = 0;
-  while (shared < source.length &&
-      shared < target.length &&
-      source[shared] == target[shared]) {
-    shared++;
-  }
-  return [
-    for (var i = shared; i < source.length; i++) '..',
-    ...target.skip(shared),
-  ].join('/');
 }
 
 String _fingerprint(String packageName) {
@@ -98,20 +100,22 @@ String _zon(String name, String fingerprint, String dependencyPath) =>
     .dependencies = .{
         .dart_zig = .{ .path = "$dependencyPath" },
     },
-    .paths = .{ "build.zig", "build.zig.zon", "src" },
+    .paths = .{ "build.zig", "build.zig.zon", "dart_zig_config.g.zig", "src" },
 }
 ''';
 
 String _build(String name) =>
     '''
+$managedBuildMarker
 const std = @import("std");
+const api_config = @import("dart_zig_config.g.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const dependency = b.dependency("dart_zig", .{ .target = target, .optimize = optimize });
     const core = dependency.module("dart_zig");
-    const application = b.createModule(.{ .root_source_file = b.path("src/handlers.zig"), .target = target, .optimize = optimize });
+    const application = b.createModule(.{ .root_source_file = b.path(api_config.source), .target = target, .optimize = optimize });
     application.addImport("dart_zig", core);
     const exports = b.createModule(.{ .root_source_file = dependency.path("src/exports.zig"), .target = target, .optimize = optimize, .link_libc = true, .pic = true });
     exports.addImport("dart_zig", core);
@@ -122,7 +126,7 @@ pub fn build(b: *std.Build) void {
     const web_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
     const web_dependency = b.dependency("dart_zig", .{ .target = web_target, .optimize = optimize });
     const web_core = web_dependency.module("dart_zig_web");
-    const web_application = b.createModule(.{ .root_source_file = b.path("src/handlers.zig"), .target = web_target, .optimize = optimize, .single_threaded = true });
+    const web_application = b.createModule(.{ .root_source_file = b.path(api_config.source), .target = web_target, .optimize = optimize, .single_threaded = true });
     web_application.addImport("dart_zig", web_core);
     const web_exports = b.createModule(.{ .root_source_file = web_dependency.path("src/exports_web.zig"), .target = web_target, .optimize = optimize, .single_threaded = true });
     web_exports.addImport("dart_zig", web_core);
@@ -151,12 +155,19 @@ pub fn add(request: AddRequest) !i64 {
 
 String _hook(String name) =>
     '''
+import 'dart:io';
+
 import 'package:hooks/hooks.dart';
 import 'package:logging/logging.dart';
+import 'package:dart_zig/build.dart';
 import 'package:native_toolchain_zig/native_toolchain_zig.dart';
 
 Future<void> main(List<String> args) async {
   await build(args, (input, output) async {
+    output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));
+    await prepareZigSources(
+      project: Directory.fromUri(input.packageRoot),
+    );
     await ZigBuilder(
       assetName: '$name.dart',
       libraryName: '$name',

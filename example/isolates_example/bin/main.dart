@@ -5,7 +5,7 @@ import 'package:isolates_example/isolates_example.dart';
 Future<int> calculate() async {
   final session = createSession();
   try {
-    return await ZigApi(session).add((a: 20, b: 22));
+    return await ZigApi(session).add(20, 22);
   } finally {
     await session.close();
   }
@@ -17,5 +17,8 @@ Future<void> main() async {
     Isolate.run(calculate),
     Isolate.run(calculate),
   ]);
+  if (results.any((result) => result != 42)) {
+    throw StateError('An isolate returned an incorrect sum: $results');
+  }
   print('Isolate results: $results');
 }

@@ -5,14 +5,12 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-*']
 
 permissions:
   contents: read
 
 jobs:
-  # Firehose skips the root package while its pubspec has publish_to: none.
-  # Enable it after switching the cimport Git dependency to a hosted release.
   publish:
     uses: dart-lang/ecosystem/.github/workflows/publish.yaml@main
     permissions:

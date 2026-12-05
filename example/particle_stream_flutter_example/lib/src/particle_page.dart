@@ -57,7 +57,9 @@ class _ParticlePageState extends State<ParticlePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       try {
-        final session = createSession(workers: 1);
+        final session = createSession(
+          options: const SessionOptions(workers: 1),
+        );
         _session = session;
         _api = ZigApi(session);
         _start();

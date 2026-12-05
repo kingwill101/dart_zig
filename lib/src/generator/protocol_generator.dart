@@ -1,22 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'api_source.dart';
+
 /// Generates typed endpoints from Zig handlers or explicit route declarations.
 Future<void> generateProtocol({
   required Directory project,
   required Directory sharedZigDir,
 }) async {
-  final handlers = File('${project.path}/zig/src/handlers.zig');
-  final protocol = File('${project.path}/zig/src/protocol.zig');
-  if (handlers.existsSync() && protocol.existsSync()) {
-    throw const FormatException(
-      'Use either handlers.zig or protocol.zig, not both',
-    );
-  }
-  if (!handlers.existsSync() && !protocol.existsSync()) return;
-  final typedHandlers = handlers.existsSync();
+  final selected = resolveApiSource(project);
+  if (selected == null) return;
+  final typedHandlers = selected.typedHandlers;
   final moduleName = typedHandlers ? 'handlers' : 'protocol';
-  final sourceFile = typedHandlers ? handlers : protocol;
+  final sourceFile = selected.file;
   final outputPath = typedHandlers
       ? 'lib/src/generated/api.g.dart'
       : 'lib/src/generated/protocol.g.dart';
@@ -69,10 +65,17 @@ Future<void> generateProtocol({
   for (final route in routes) {
     final id = route['id'];
     if (id is! int || id < 1 || id > 0xffffffff || !ids.add(id)) {
-      throw FormatException('Invalid or duplicate protocol route ID: $id');
+      throw FormatException(
+        'Invalid or duplicate protocol route ID $id for ${route['name']} '
+        'in ${sourceFile.path}',
+      );
     }
   }
-  final source = _render(routes, typedHandlers: typedHandlers);
+  final source = _render(
+    routes,
+    typedHandlers: typedHandlers,
+    sourcePath: sourceFile.path.substring(project.path.length + 1),
+  );
   final output = File('${project.path}/$outputPath');
   await output.parent.create(recursive: true);
   await output.writeAsString(source);
@@ -91,6 +94,7 @@ Future<void> generateProtocol({
 String _render(
   List<Map<String, Object?>> routes, {
   required bool typedHandlers,
+  required String sourcePath,
 }) {
   final apiName = typedHandlers ? 'ZigApi' : 'ProtocolApi';
   final out = StringBuffer()
@@ -99,7 +103,7 @@ String _render(
     ..writeln("import 'package:dart_zig/dart_zig.dart';")
     ..writeln()
     ..writeln(
-      '/// Typed ${typedHandlers ? 'handlers' : 'routes'} declared in zig/src/${typedHandlers ? 'handlers' : 'protocol'}.zig.',
+      '/// Typed ${typedHandlers ? 'handlers' : 'routes'} declared in $sourcePath.',
     )
     ..writeln('final class $apiName {')
     ..writeln('  /// Binds all routes to one native session.')
@@ -143,6 +147,34 @@ String _render(
       continue;
     }
     final input = _type(route['request'] as Map<String, Object?>);
+    final hasRequest = route['hasRequest'] != false;
+    final positionalArgs = route['positionalArgs'] == true;
+    final argumentFields = positionalArgs
+        ? ((route['request'] as Map<String, Object?>)['fields']
+              as List<Object?>)
+        : <Object?>[];
+    final argumentParameters = argumentFields
+        .map((field) {
+          final item = field as Map<String, Object?>;
+          return '${_type(item['type'] as Map<String, Object?>)} ${_identifier(item['name'])}';
+        })
+        .join(', ');
+    final argumentRecord = argumentFields
+        .map((field) {
+          final item = field as Map<String, Object?>;
+          return '${_identifier(item['name'])}: ${_identifier(item['name'])}';
+        })
+        .join(', ');
+    final parameters = !hasRequest
+        ? '{Duration? timeout}'
+        : positionalArgs
+        ? '$argumentParameters, {Duration? timeout}'
+        : '$input request, {Duration? timeout}';
+    final requestValue = !hasRequest
+        ? 'null'
+        : positionalArgs
+        ? '($argumentRecord)'
+        : 'request';
     final output = _type(route['response'] as Map<String, Object?>);
     final publicOutput =
         route['response'] is Map<String, Object?> &&
@@ -157,12 +189,12 @@ String _render(
     );
     out.writeln('  /// Invokes the Zig $name route.');
     out.writeln(
-      '  ${call ? 'Future' : 'Stream'}<$publicOutput> $name($input request, {Duration? timeout}) => _$name.${call ? 'call' : 'open'}(request, timeout: timeout);',
+      '  ${call ? 'Future' : 'Stream'}<$publicOutput> $name($parameters) => _$name.${call ? 'call' : 'open'}($requestValue, timeout: timeout);',
     );
     if (call) {
       out.writeln('  /// Starts a cancellable $name call.');
       out.writeln(
-        '  TypedCall<$publicOutput> start${_title(name)}($input request, {Duration? timeout}) => _$name.start(request, timeout: timeout);',
+        '  TypedCall<$publicOutput> start${_title(name)}($parameters) => _$name.start($requestValue, timeout: timeout);',
       );
     }
   }

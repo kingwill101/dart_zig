@@ -1,6 +1,70 @@
 const std = @import("std");
 const codec = @import("codec.zig");
 const route_id = @import("route_id.zig");
+const protocol = @import("protocol.zig");
+
+/// Binds each event's name to a typed descriptor, preserving explicit route IDs.
+/// Descriptors contain only comptime metadata; they own no runtime resources.
+pub fn define(comptime declarations: anytype) DefinedEvents(declarations) {
+    return comptime blk: {
+        const fields = @typeInfo(@TypeOf(declarations)).@"struct".fields;
+        // Reflection and duplicate checks are compile-time work, not runtime cost.
+        @setEvalBranchQuota(1000 + fields.len * fields.len * 8);
+        var result: DefinedEvents(declarations) = undefined;
+        var ids: [fields.len]u32 = undefined;
+        for (fields, 0..) |field, index| {
+            const declaration = @field(declarations, field.name);
+            const declaration_info = @typeInfo(@TypeOf(declaration));
+            if (declaration_info != .@"struct" or !@hasField(@TypeOf(declaration), "kind") or !@hasField(@TypeOf(declaration), "message"))
+                @compileError("Invalid event " ++ field.name ++ ": use dz.signal(Message) or dz.state(Message)");
+            const event_kind: protocol.RouteKind = declaration.kind;
+            if (event_kind != .signal and event_kind != .state) @compileError("Invalid event kind for " ++ field.name);
+            const event_id: u32 = if (@hasField(@TypeOf(declaration), "id")) declaration.id else route_id.fromName(field.name);
+            // Explicit IDs retain the legacy protocol range. Derived IDs already
+            // exclude the runtime-reserved range in route_id.fromName.
+            if (event_id == 0) @compileError("Invalid event route ID for " ++ field.name);
+            for (ids[0..index]) |prior| {
+                if (prior == event_id) @compileError("Duplicate event route ID for " ++ field.name);
+            }
+            ids[index] = event_id;
+            @field(result, field.name) = .{
+                .kind = event_kind,
+                .message = declaration.message,
+                .id = event_id,
+            };
+        }
+        break :blk result;
+    };
+}
+
+const Descriptor = struct {
+    kind: protocol.RouteKind,
+    message: type,
+    id: u32,
+};
+
+fn DefinedEvents(comptime declarations: anytype) type {
+    if (@typeInfo(@TypeOf(declarations)) != .@"struct") {
+        @compileError("Event definitions must be a named-field struct");
+    }
+    const info = @typeInfo(@TypeOf(declarations)).@"struct";
+    if (info.is_tuple and info.fields.len != 0) {
+        @compileError("Event definitions must have named fields");
+    }
+    return std.enums.EnumFieldStruct(std.meta.FieldEnum(@TypeOf(declarations)), Descriptor, null);
+}
+
+/// Shared typed-event wire encoding for native and Web contexts.
+pub fn emitTyped(context: anytype, route: u32, message: anytype, binary: []const u8) !void {
+    var metadata: codec.Writer = .{ .allocator = std.heap.page_allocator, .max_bytes = context.runtime.output.max_bytes };
+    defer metadata.deinit();
+    try metadata.encode(message);
+    var envelope: codec.Writer = .{ .allocator = std.heap.page_allocator, .max_bytes = context.runtime.output.max_bytes };
+    defer envelope.deinit();
+    try envelope.blob(metadata.bytes.items);
+    try envelope.blob(binary);
+    try context.signal(route, envelope.bytes.items);
+}
 
 /// Derives a stable route ID from an enum literal such as `.updates`.
 /// Explicit IDs remain available for integrations that already have a protocol.
@@ -15,15 +79,12 @@ pub fn nameId(comptime routes: anytype, comptime name: []const u8) u32 {
 
 /// Emits a typed signal with a separately owned binary attachment.
 pub fn emit(context: anytype, comptime routes: anytype, comptime name: anytype, message: @field(routes, @tagName(name)).message, binary: []const u8) !void {
-    var metadata: codec.Writer = .{ .allocator = std.heap.page_allocator, .max_bytes = context.runtime.output.max_bytes };
-    defer metadata.deinit();
-    try metadata.encode(message);
+    return emitTyped(context, id(routes, name), message, binary);
+}
 
-    var envelope: codec.Writer = .{ .allocator = std.heap.page_allocator, .max_bytes = context.runtime.output.max_bytes };
-    defer envelope.deinit();
-    try envelope.blob(metadata.bytes.items);
-    try envelope.blob(binary);
-    try context.signal(id(routes, name), envelope.bytes.items);
+/// Emits a typed signal without a binary attachment.
+pub fn emitValue(context: anytype, comptime routes: anytype, comptime name: anytype, message: @field(routes, @tagName(name)).message) !void {
+    return emit(context, routes, name, message, &.{});
 }
 
 /// Validates and forwards a Dart signal to its typed listeners.

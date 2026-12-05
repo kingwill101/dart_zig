@@ -11,6 +11,10 @@ abstract interface class RuntimeBindings {
   /// Finalizer that releases buffers through the owning native asset.
   ffi.NativeFinalizer get bufferFinalizer;
 
+  /// Native callback compatible with `Uint8List`'s FFI finalizer option.
+  ffi.Pointer<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>
+  get bufferFinalizerFunction;
+
   bool dz_initialize(ffi.Pointer<ffi.Void> data);
   ffi.Pointer<abi.dz_Bridge> dz_create(
     int port,

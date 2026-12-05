@@ -5,6 +5,15 @@ pub const AttachmentMessage = struct {
     tag: []const u8,
 };
 
-pub const events = .{
-    .attachments = .{ .kind = dz.protocol.RouteKind.signal, .message = AttachmentMessage },
+pub const events = dz.events.define(.{
+    .attachments = dz.signal(AttachmentMessage),
+});
+
+pub const AttachmentRequest = struct {
+    message: AttachmentMessage,
+    binary: []const u8,
 };
+
+pub fn publish(context: *dz.Context, request: AttachmentRequest) !void {
+    try context.emitWithAttachment(events.attachments, request.message, request.binary);
+}

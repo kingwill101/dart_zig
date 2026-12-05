@@ -24,6 +24,11 @@ __pycache__/
 # Generated API reference output.
 /doc/api/
 
+# Website sources and internal planning are kept in the repository.
+/docs/
+/docs.json
+/doc/PLAN.md
+
 # Compiled Web assets are regenerated from the included sources.
 *.wasm
 *.dart.js

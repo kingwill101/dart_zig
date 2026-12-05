@@ -8,7 +8,7 @@ Provide function calls, typed signals, streams, native objects, and asynchronous
 Dart callbacks inspired by flutter_rust_bridge and Rinf. All implementation,
 generated files, documentation, and measurements stay in this example directory.
 The existing toolchain CLI generates every Dart FFI declaration. The package
-remains standalone, with a Git dependency on the fork's cimport-generator-wip branch.
+remains standalone, using the hosted `native_toolchain_zig` package.
 
 ## Design
 

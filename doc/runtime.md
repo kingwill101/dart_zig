@@ -93,9 +93,16 @@ workers, and waits asynchronously for them to exit before freeing session storag
 Native objects remaining in the session are destroyed after workers finish.
 Repeated close calls share one future. Always close sessions explicitly.
 
-If an application starts additional native producers, supply `stopExternal` to
-stop and join them during close, before runtime storage is freed. If that hook
-fails, storage is retained to avoid freeing memory still used by those producers.
+If an application starts additional native producers, register a stop-and-join
+operation with `session.cleanup.defer`. It runs during close, before runtime
+storage is freed. If cleanup fails, storage is retained to avoid freeing memory
+still used by those producers. The lower-level `NativeSession` constructor also
+accepts `stopExternal` for host adapters; generated factories do not expose it.
+
+Generated factories accept `SessionOptions` for advanced queue, memory, worker,
+and batch tuning. Ordinary callers use `createSession()` with bounded defaults.
+Custom transports are supplied directly to `NativeSession`, not to the generated
+asset factory.
 
 Fresh sessions can be created through `RestartableResource`. See [cleanup](lifecycle.md)
 and [Web/platform behavior](platforms.md). The core is Dart-only; hosts own lifecycle integration.

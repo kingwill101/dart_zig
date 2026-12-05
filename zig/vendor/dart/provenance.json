@@ -1,0 +1,36 @@
+{
+  "repository": "https://github.com/dart-lang/sdk",
+  "verified_revision": "78f5cb305e571f7d207c616bded56f81dcbe0c63",
+  "note": "Verified against this immutable snapshot; the original copy revision was not recorded. dart_api.h differs only by removal of one trailing space.",
+  "files": {
+    "LICENSE": {
+      "source": "LICENSE",
+      "sha256": "2cfa3ee8e7512e6d44c854b986510810fadc815f93f890373b3a81c1b6ccd256"
+    },
+    "dart_api.h": {
+      "source": "runtime/include/dart_api.h",
+      "sha256": "0c4fefca861972b7b53c194fffb647cd59f147b166a911d9f7a3bfbc2457c18f",
+      "upstream_sha256": "448877dd8c97116a21af4d133bfec193e5d4a6d1cf3ecd3170df69374dbb6383"
+    },
+    "dart_native_api.h": {
+      "source": "runtime/include/dart_native_api.h",
+      "sha256": "13b9236aba0a53a04640d74c3cd22e574503b04441578221ddb732a4054254b1"
+    },
+    "dart_api_dl.h": {
+      "source": "runtime/include/dart_api_dl.h",
+      "sha256": "4c511af841eb61754315b6f60056493f5d29a600b9c9e525add6765912b52ba3"
+    },
+    "dart_api_dl.c": {
+      "source": "runtime/include/dart_api_dl.c",
+      "sha256": "23ff1b8b9d84bce314a3bd1010d36f1542bf6b618ab220ee8bea48cc7f8c71e4"
+    },
+    "dart_version.h": {
+      "source": "runtime/include/dart_version.h",
+      "sha256": "3517e5639fdf9ed670f94e0acc6637029798085a8768ce258e6954bfca2582a8"
+    },
+    "internal/dart_api_dl_impl.h": {
+      "source": "runtime/include/internal/dart_api_dl_impl.h",
+      "sha256": "5b54388565d2e363fa760bdd847b33242cc4d9eb0167fa03fbaa8b2778581c57"
+    }
+  }
+}

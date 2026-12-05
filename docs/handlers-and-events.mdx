@@ -1,80 +1,269 @@
 ---
-title: Handlers and events
-description: Declare Dart-callable Zig handlers and typed native-to-Dart signals.
+title: Write your Zig API
+description: Define calls, streams, and events in Zig and see the Dart API they generate.
 ---
 
-# Handlers and events
+# Write your Zig API
 
-The generator reads `zig/src/handlers.zig`. Public functions in that module
-become Dart-callable methods on `ZigApi`. A function's request parameter and
-error-union return value define its generated Dart types. The function name
-defines a stable route ID, so regenerate the bindings and native asset after
-renaming it.
+Start with `dart run dart_zig:dart_zig init`. Edit `zig/src/handlers.zig`, then run:
 
-## Handler signatures
+```sh
+dart run dart_zig:dart_zig generate
+```
 
-A handler takes one request parameter, optionally preceded by `*dz.Context`,
-and returns an error union such as `!i64` or `!void`. Use `dz.protocol.Empty`
-for an empty request; the generated Dart method takes `null`. Keep helper
-functions private or in imported modules so they do not become API routes.
+The generator reads public functions and event declarations in this module.
+It creates `ZigApi`, message codecs, and dispatch identifiers. You do not write
+route numbers or a Dart codec for ordinary handlers.
 
-A return type with `Item` and `next()` defines a [stream](/streams).
-The [message types](/message-types) guide lists supported request and result
-shapes. Regenerate with `dart run dart_zig:dart_zig generate` whenever the
-interface changes, then rebuild the application.
+**Development API:** zero-argument handlers, plain returns, event helpers, and
+`.values` below are pending release. Earlier alpha versions require a request
+parameter and error-union return, and use explicit event specifications.
 
-## Declare and emit an event
+## A complete call API
 
-The same module can declare `pub const events` for named signal or state
-endpoints. For example:
+The [calls example](https://github.com/kingwill101/dart_zig/tree/main/example/calls_example)
+uses these signatures:
+
+```zig
+pub fn health() bool {
+    return true;
+}
+
+pub const AddRequest = struct { a: i64, b: i64 };
+
+pub fn add(request: AddRequest) !i64 {
+    const sum = @addWithOverflow(request.a, request.b);
+    if (sum[1] != 0) return error.Overflow;
+    return sum[0];
+}
+```
+
+The corresponding Dart calls are:
+
+```dart
+final api = ZigApi(session);
+final healthy = await api.health();
+final total = await api.add((a: 20, b: 22));
+```
+
+Open the session through the generated `createSession()` factory and always await
+`session.close()` when finished. Native handlers run on workers; Web handlers
+run cooperatively on the host event loop.
+
+## Choose a handler signature
+
+| Zig signature | Generated Dart call |
+| --- | --- |
+| `pub fn health() bool` | `await api.health()` |
+| `pub fn count(request: Request) i64` | `await api.count(request)` |
+| `pub fn add(a: i64, b: i64) i64` | `await api.add(20, 22)` |
+| `pub fn save(request: Request) !void` | `await api.save(request)` |
+| `pub fn check(context: *dz.Context) !void` | `await api.check()` |
+| `pub fn work(context: *dz.Context, request: Request) !Result` | `await api.work(request)` |
+| `pub fn subtract(context: *dz.Context, a: i64, b: i64) !i64` | `await api.subtract(50, 8)` |
+
+Use a plain return when a function cannot fail, an error union when it can, and
+`void` when it has no result. Zig errors are reported as failed Dart calls.
+Multiple inputs become positional Dart parameters in declaration order. Their
+generated names are `arg0`, `arg1`, and so on because Zig reflection does not
+retain parameter names. `timeout` remains a named option, including on
+`startAdd(20, 22, timeout: ...)`. Streams accept positional inputs too.
+Use a single named-field request struct when meaningful field names are important;
+its existing Dart record API and wire encoding are unchanged.
+Existing explicit `dz.protocol.Empty` requests still take `null` in Dart;
+omitting the Zig parameter is what removes the Dart argument.
+
+Keep helper functions private, in implementation modules, or explicitly excluded:
+every non-excluded public function in the handler root is part of the generated API. Generic handlers and variadic
+functions are not supported.
+
+## Use context only when needed
+
+Import `const dz = @import("dart_zig");` and put `*dz.Context` first when a handler
+needs to check cancellation or emit events. Long CPU loops should call
+`try context.check()` between work units. Cancellation is cooperative, not a
+forced interruption of arbitrary native work.
+
+The context is borrowed for the invocation. Do not save it or pass it to work
+that outlives the invocation. Request text and byte slices also borrow the input
+frame: copy them into owned storage before retaining them. Multiple workers may
+run handlers concurrently, so synchronize shared mutable application state.
+
+## Declare and emit events
+
+Declare named signals for live notifications and state endpoints for latest-value
+replay in Dart:
 
 ```zig
 const dz = @import("dart_zig");
 
-pub const MyMessage = struct {
-    currentNumber: i32,
-    otherBool: bool,
-};
+pub const events = dz.events.define(.{
+    .notifications = dz.signal(dz.protocol.Text),
+    .updates = dz.state(dz.protocol.Text),
+});
 
-pub const events = .{
-    .myMessage = .{
-        .kind = dz.protocol.RouteKind.signal,
-        .message = MyMessage,
-    },
-};
-
-pub fn publish(context: *dz.Context, number: i32) !void {
-    try dz.events.emit(context, events, .myMessage, MyMessage{
-        .currentNumber = number,
-        .otherBool = @mod(number, 2) != 0,
-    }, &.{});
+pub fn publish(context: *dz.Context, message: dz.protocol.Text) !void {
+    try context.emit(events.notifications, message);
 }
 ```
 
-Here `publish` is just an example handler name. The call to `dz.events.emit`
-encodes and sends a `MyMessage`; `&.{}` supplies no binary attachment. The
-generator produces two separate endpoints: `api.publish(number)` for the call
-and `api.myMessage.stream` for the signal. The Dart message is a typed record:
+`define` binds each field's name, identity, and message type once.
+`context.emit(event, message)` encodes a typed value without an attachment.
+For attachments, use `context.emitWithAttachment(event, message, bytes)`.
+The compiler checks the message against the selected descriptor's type.
+The event descriptor is not a live handle and can be shared; the context remains
+borrowed for the handler invocation and must not be retained by a background task.
+
+The existing explicit `.kind`/`.message` specifications and five-argument
+`dz.events.emit(context, events, .name, message, bytes)` remain supported.
+`emitValue(context, events, .name, message)` is also available for legacy tables.
+Emission can fail when output capacity is exhausted; handle or propagate the
+error rather than assuming delivery.
+
+For messages without attachments, `.values` delivers decoded Dart values and
+releases each underlying pack automatically:
 
 ```dart
-final messages = api.myMessage.stream.map((pack) {
-  try {
-    return pack.message;
-  } finally {
-    pack.dispose();
-  }
-});
+final next = api.notifications.values.first;
+await api.publish('hello');
+print(await next);
 ```
 
-## Subscribe before publishing
+Use `.stream` instead when you need the `SignalPack` and its binary attachment;
+dispose each pack. `.values` intentionally discards attachment access.
 
-Creating the mapped stream does not start a listener. Subscribe to `messages`
-with `listen`, `first`, or a `StreamBuilder` before calling `api.publish`.
+### Direction and replay
 
-Subscribe before emitting a `signal`: it does not replay missed messages. Use
-`.kind = dz.protocol.RouteKind.state` when new subscribers should receive the
-latest value. Keep the stream stable across Flutter rebuilds, and close the
-session when its owner is disposed.
+| Operation | Meaning |
+| --- | --- |
+| `api.publish(...)` | Dart calls a Zig handler and awaits its result |
+| `context.emit(events.notifications, message)` | Zig emits a typed event |
+| `api.notifications.values` | Dart receives live messages; subscribe before emitting |
+| `api.updates.values` | Dart receives state updates and the latest cached value, if any |
+| `api.updates.send(...)` | Dart submits an event that the current typed dispatcher validates and relays |
 
-The complete Flutter `StreamBuilder` version lives in the
-[typed signal example](https://github.com/kingwill101/dart_zig/tree/main/example/typed_signal_flutter_example).
+An event's `send()` is **not** an application command handler. Use a function
+when Zig must process a command or acknowledge its effect. Its future signals
+queue admission, not completed processing.
+
+State lives in the Dart endpoint instance, not a native or persistent store.
+Construct and reuse `ZigApi(session)` before the updates you want to cache.
+Signals do not replay. Pausing an event subscription does not pause its producer;
+use a stream when Dart needs to pace production.
+
+## Return a stream
+
+A handler returning an iterator with `pub const Item` and `pub fn next(self:
+*Iterator) !?Item` generates a Dart `Stream<Item>`. `null` ends the stream.
+An optional `pub fn deinit(self: *Iterator) void` releases iterator resources.
+The runtime owns the iterator after successful handoff.
+
+Listening starts the operation; pausing withholds the next production credit.
+Keep each `next()` short. A timeout covers the whole stream, including pauses.
+Stream requests currently cannot contain borrowed text or byte slices, even
+inside nested structs. See [streams](/streams) for the complete executable
+iterator example and cleanup rules.
+
+## Values, regeneration, and compatibility
+
+Use the supported [message types](/message-types): scalars, text, bytes, and
+named-field structs. These are encoded values, not C memory layouts. A struct
+becomes a Dart record; unsupported types fail generation with a declaration or
+field path.
+
+Regenerate and rebuild after changing signatures, event types, or names.
+Route IDs are deterministic hashes of names, not protocol versioning: renaming
+changes an ID, and changing a struct layout can break compatibility without
+changing the ID. Ship matching Dart bindings and native assets.
+
+## Choose the API module
+
+The default entrypoint remains `zig/src/handlers.zig`. To use another typed
+handler module, configure it in your application's `pubspec.yaml`:
+
+```yaml
+dart_zig:
+  source: zig/src/api/service.zig
+```
+
+The path must be relative to the package and inside `zig/src/`, with
+forward slashes and letters, numbers, underscores, or hyphens in its names.
+An explicit source takes precedence over the conventional `handlers.zig` and
+`protocol.zig` files; a missing configured file is an error, not a fallback.
+This setting selects typed handlers, not a custom explicit-protocol module.
+
+Zig treats the selected file's directory as the module root: a nested
+`zig/src/api/service.zig` cannot import `../types.zig`. To share types and
+implementations throughout `zig/src/`, select `zig/src/api.zig` and import
+child modules from there. Re-export operations with declarations such as
+`pub const add = @import("math.zig").add;`; they are discovered like public
+functions.
+
+Set it before `dart run dart_zig:dart_zig init` to create the starter API at
+that location. In newly initialized projects, both native and Web builds read
+`zig/dart_zig_config.g.zig`, generated from the same setting. Generation and
+the native build hook refresh that file. Keep it with the generated build
+inputs; do not edit it by hand. After changing the source or its API, run
+`dart run dart_zig:dart_zig generate` and rebuild.
+
+**Existing/custom builds are not rewritten.** When adopting this setting in an
+older project, either update both application module paths in `zig/build.zig`,
+or opt into the managed selector:
+
+```zig
+// dart_zig: managed-api-source
+const api_config = @import("dart_zig_config.g.zig");
+// Use this for both native and Web application modules:
+// .root_source_file = b.path(api_config.source)
+```
+
+The marker explicitly opts the build into selector refresh. Run generation to
+create the selector, include `"dart_zig_config.g.zig"` in
+your `build.zig.zon` `.paths`, and keep `prepareZigSources` before `ZigBuilder`
+in your build hook. Add
+`output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));`
+to that hook so source-setting changes invalidate the cached build. A manually
+selected build module must match the module used to generate Dart bindings.
+
+## Keep public helpers out of the API
+
+Private functions are already ignored. When a helper must be public for Zig
+callers but is not a session operation, exclude it in the handler module:
+
+```zig
+pub const dart_zig_options = .{
+    .exclude = .{"debugHelper"},
+};
+
+pub fn health() bool {
+    return true;
+}
+
+pub fn debugHelper(value: anytype) void {
+    _ = value;
+}
+```
+
+`health` generates a Dart call. `debugHelper` is neither generated nor
+dispatchable by route ID, and need not have a supported handler signature.
+This is an API selection rule, not an authorization boundary.
+Names must identify functions in that module; missing names, duplicates,
+non-functions, and the reserved low-level `dispatch` entrypoint are rejected.
+Events are still declared separately through `events`.
+Keep at least one exposed handler or event; empty generated APIs are rejected.
+
+## Advanced: explicit protocols
+
+Use `zig/src/protocol.zig` instead of `handlers.zig` only when integrating an
+existing dispatcher or wire protocol. It generates `ProtocolApi` and requires
+explicit request/response declarations. Without an explicit typed source,
+do not provide both conventional files.
+
+Explicit event IDs remain available through the full event specification for
+existing protocols. Prefer derived IDs for ordinary applications; do not maintain
+a parallel Dart route table. `define` preserves explicit IDs and rejects zero
+or duplicates within its table. Derived IDs avoid the runtime-reserved range;
+explicit IDs remain the integrator's responsibility and must not collide with
+runtime or application routes. See [project layout](/project-layout) and the
+[native integration guide](https://github.com/kingwill101/dart_zig/blob/main/doc/native-integration.md)
+for lower-level boundaries.

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'api_source.dart';
+
 /// Writes the app's stable import for its runtime and generated API.
 Future<void> generatePublicEntrypoint({
   required Directory project,
@@ -35,9 +37,10 @@ Future<void> generatePublicEntrypoint({
     source.writeln("export 'runtime_bindings.g.dart' show createBridge;");
   }
 
-  if (File('${project.path}/zig/src/handlers.zig').existsSync()) {
+  final api = resolveApiSource(project);
+  if (api?.typedHandlers == true) {
     source.writeln("export 'api.g.dart';");
-  } else if (File('${project.path}/zig/src/protocol.zig').existsSync()) {
+  } else if (api != null) {
     source.writeln("export 'protocol.g.dart';");
   }
 

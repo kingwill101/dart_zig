@@ -21,7 +21,7 @@ Register a typed callback on the session and pass its ID to a native route:
 
 ```dart
 await initializeZig();
-final session = createSession(workers: 1);
+final session = createSession();
 try {
   final api = ProtocolApi(session);
   final callback = session.registerTypedCallback<int, int>(

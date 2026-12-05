@@ -11,7 +11,9 @@ Future<void> main() async {
   for (final batch in [1, 32, 32, 1]) {
     final resultStart = results.length;
     round++;
-    final session = createSession(batchSize: batch, workers: 2);
+    final session = createSession(
+      options: SessionOptions(batchSize: batch, workers: 2),
+    );
     final api = FeatureApi(session);
     try {
       for (var i = 0; i < 200; i++) {

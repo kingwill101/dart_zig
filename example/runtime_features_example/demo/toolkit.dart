@@ -13,9 +13,7 @@ Future<void> main() async {
   // #region session-setup
   final diagnostics = <RuntimeDiagnostic>[];
   final session = createSession(
-    workers: 2,
-    queueCapacity: 8,
-    batchSize: 8,
+    options: const SessionOptions(workers: 2, queueCapacity: 8, batchSize: 8),
     onDiagnostic: diagnostics.add,
   );
   final api = FeatureApi(session);
@@ -277,7 +275,7 @@ Future<void> main() async {
   await reentrant.close();
   await subscription.cancel();
   require(reentrant.liveBuffers == 0, 'reentrant session cleanup');
-  final memory = createSession(
+  final memory = NativeSession(
     transport: MemoryTransport(
       handler: (context, bytes) async {
         if (context.route == 1) {
@@ -331,7 +329,7 @@ Future<void> main() async {
     );
   }
   final owner = RestartableResource(
-    () async => createSession(workers: 1),
+    () async => createSession(options: const SessionOptions(workers: 1)),
     (session) => session.close(),
   );
   final first = await owner.restart();

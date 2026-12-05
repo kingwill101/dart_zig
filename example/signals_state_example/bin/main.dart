@@ -5,22 +5,22 @@ Future<void> main() async {
   final session = createSession();
   try {
     final api = ZigApi(session);
-    final event = api.notifications.stream.first;
+    final event = api.notifications.values.first;
     await api.publish('hello');
     final notification = await event;
-    print('Signal: ${notification.message}');
-    notification.dispose();
+    print('Signal: $notification');
 
     final updates = api.updates;
-    final first = updates.stream.first;
+    final first = updates.values.first;
     await updates.send('ready');
     final received = await first;
-    print('State: ${received.message}');
-    received.dispose();
-    final replay = await updates.stream.first;
-    print('Replay: ${replay.message}');
-    replay.dispose();
+    print('State: $received');
+    final replay = await updates.values.first;
+    print('Replay: $replay');
   } finally {
     await session.close();
+  }
+  if (session.liveBuffers != 0) {
+    throw StateError('Value subscriptions retained native attachment leases');
   }
 }

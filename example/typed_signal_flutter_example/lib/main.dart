@@ -19,16 +19,8 @@ class MessagePage extends StatefulWidget {
 class _MessagePageState extends State<MessagePage> {
   late final NativeSession _session = createSession();
   late final ZigApi _api = ZigApi(_session);
-  late final Stream<({int currentNumber, bool otherBool})> _messages = _api
-      .myMessage
-      .stream
-      .map((pack) {
-        try {
-          return pack.message;
-        } finally {
-          pack.dispose();
-        }
-      });
+  late final Stream<({int currentNumber, bool otherBool})> _messages =
+      _api.myMessage.values;
 
   int _nextNumber = 7;
   bool _sending = false;

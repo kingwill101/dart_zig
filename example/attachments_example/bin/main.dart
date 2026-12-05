@@ -6,10 +6,14 @@ Future<void> main() async {
   await initializeZig();
   final session = createSession();
   try {
-    final endpoint = ZigApi(session).attachments;
+    final api = ZigApi(session);
+    final endpoint = api.attachments;
     final first = endpoint.stream.first;
     final second = endpoint.stream.first;
-    await endpoint.send((label: 'image', tag: Uint8List.fromList([1, 2])), binary: Uint8List.fromList([3, 1, 4]));
+    await api.publish((
+      message: (label: 'image', tag: Uint8List.fromList([1, 2])),
+      binary: Uint8List.fromList([3, 1, 4]),
+    ));
     final a = await first;
     final b = await second;
     a.dispose();

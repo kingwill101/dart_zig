@@ -43,11 +43,16 @@ It sends typed metadata and separate bytes (`Uint8List` comes from
 `dart:typed_data`):
 
 ```dart
-await api.attachments.send(
-  (label: 'image', tag: Uint8List.fromList([1, 2])),
+await api.publish((
+  message: (label: 'image', tag: Uint8List.fromList([1, 2])),
   binary: Uint8List.fromList([3, 1, 4]),
-);
+));
 ```
+
+The Zig handler calls
+`context.emitWithAttachment(events.attachments, request.message, request.binary)`.
+The existing endpoint `send(message, binary: bytes)` remains available for relay
+input; it does not invoke this application handler.
 
 The receiver reads the binary data through `pack.attachment.view` while the
 pack is alive. To keep the data independently of the native lease, call
@@ -65,6 +70,38 @@ memory before Dart receives it.
 A returned buffer keeps its ownership after the session closes. Dispose it,
 and every retained slice or lease, explicitly; session shutdown does not release
 those caller-owned leases.
+
+### Independently owned views
+
+`asOwnedView()` returns a shared `Uint8List` that remains valid after the original
+buffer, its slice, or its session is disposed:
+
+```dart
+final buffer = await session.callBuffer(route, input).result;
+final bytes = buffer.asOwnedView();
+buffer.dispose();
+// bytes still owns access to its backing allocation.
+```
+
+On native Dart, the view retains its own native reference and releases it when
+the typed list is garbage-collected. On Web and for `NativeBuffer.fromBytes`, it
+keeps a reference to the already Dart-owned bytes; it does not borrow Wasm memory.
+The view aliases writable storage. Avoid concurrent mutation by other owners.
+Even a small slice retains the entire backing allocation.
+
+| Operation | Lifetime | Copies payload? |
+| --- | --- | --- |
+| `view` | Borrowed; keep the buffer reachable and undisposed | No |
+| `retain()` / `slice()` | Independent lease; explicitly dispose it | No |
+| `asOwnedView()` | Independent view; released by GC, not explicitly disposable | No additional copy |
+| `copy()` | Independent Dart-owned bytes | Yes |
+
+Keep explicit leases for predictable native-memory release. Do not expect
+`liveBuffers` to return to zero immediately after dropping a GC-owned view.
+This API was added in `0.1.0-alpha.2`. When upgrading from alpha.1,
+run `dart run dart_zig:dart_zig generate` in every application, even if it only
+uses bridges or does not call `asOwnedView()`: the native adapter interface has a
+new required finalizer-function member.
 
 ## Native handles
 
