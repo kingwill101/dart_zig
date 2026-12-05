@@ -41,5 +41,6 @@ test runners, and a supported Zig compiler. Build success is not a substitute fo
 interactive Flutter UI testing, and this command does not test Android, iOS,
 macOS, or Windows. It does not commit or publish anything.
 
-For a faster check without regenerating or building Flutter applications, run
-`sh tool/verify.sh`. Each example's README also gives its individual commands.
+CI runs `sh tool/verify.sh`, which tests library subsystems directly without
+building or running these examples. Example verification is opt-in through
+`sh tool/verify_examples.sh`; each example's README also gives its individual commands.

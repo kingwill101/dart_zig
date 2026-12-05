@@ -1,0 +1,8 @@
+.{
+    .name = .runtime_fixture,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.15.2",
+    .fingerprint = 0xc96744fb6ee4975e,
+    .dependencies = .{ .dart_zig = .{ .path = "../../../../zig" } },
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

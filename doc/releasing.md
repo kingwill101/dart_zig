@@ -7,6 +7,8 @@ the package, while build outputs and documentation-site sources are excluded.
 ## Validate
 
 Use Dart 3.13 or later and a supported Zig version (0.15.2 or 0.16.0).
+GitHub CI runs subsystem tests through `sh tool/verify.sh`; example application
+checks below are a separate, opt-in release check, not part of Actions.
 
 1. Run `sh tool/verify_examples.sh`. It resolves dependencies, regenerates every
    example, runs the root/native/Web checks, and analyzes and builds all three

@@ -4,3 +4,5 @@ analyzer:
   exclude:
     - build/**
     - doc/api/**
+    # A separate package, analyzed by its own integration verification script.
+    - test/fixtures/runtime/**
