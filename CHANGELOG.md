@@ -1,3 +1,11 @@
+## 0.1.0-alpha.3
+
+- Refresh the README quick start with positional handlers and clarify Zig version
+  selection and verification commands.
+- Migrate Flutter examples to `material_ui` and declare Flutter 3.47+ support.
+- Replace CI example application runs with direct Dart, Zig, native VM, and Wasm
+  subsystem tests. Keep full example verification as an opt-in release check.
+
 ## 0.1.0-alpha.2
 
 - Refresh the examples for the current APIs and add `tool/verify_examples.sh`

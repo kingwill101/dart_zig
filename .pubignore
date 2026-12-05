@@ -29,6 +29,9 @@ __pycache__/
 /docs.json
 /doc/PLAN.md
 
+# CI-only fixture packages are tested from a repository checkout.
+/test/fixtures/
+
 # Compiled Web assets are regenerated from the included sources.
 *.wasm
 *.dart.js

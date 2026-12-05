@@ -17,13 +17,6 @@ continuous output, and callbacks when Zig needs work from Dart.
 [Examples](#examples) ·
 [Issues](https://github.com/kingwill101/dart_zig/issues)
 
-**Alpha:** APIs and generated bindings may change. The examples below pin
-`0.1.0-alpha.2`.
-
-**Upgrading from alpha.1:** run `dart run dart_zig:dart_zig generate` in every
-application after updating dependencies. Native adapters gained a required
-finalizer-function member, even for applications that only use bridges.
-
 ## When to use it
 
 `dart_zig` provides a runtime for work that goes beyond a synchronous function
@@ -46,6 +39,11 @@ directly—no session or message codec is needed. See the
 
 **Requirements:** Dart 3.13+ and Zig **0.15.2 or 0.16.0** on your `PATH`.
 
+Check `zig version` in the same terminal used to run Dart or Flutter. Zig 0.17
+is not supported. If you use [ZVM](https://github.com/tristanisham/zvm), select
+`0.16.0` and ensure its compiler directory appears before your system Zig in
+`PATH`.
+
 ### 1. Install and initialize
 
 Start in a Dart package, or create one:
@@ -59,7 +57,7 @@ Add these dependencies to `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  dart_zig: 0.1.0-alpha.2
+  dart_zig: 0.1.0-alpha.3
   ffi: ^2.2.0
   hooks: ^2.2.0
   logging: ^1.3.0
@@ -79,23 +77,19 @@ when integrating an existing project.
 
 ### 2. Define the Zig handler
 
-The starter in `zig/src/handlers.zig` adds two integers:
+Replace the starter in `zig/src/handlers.zig` with a positional handler:
 
 ```zig
-pub const AddRequest = struct {
-    a: i64,
-    b: i64,
-};
-
-pub fn add(request: AddRequest) !i64 {
-    const sum = @addWithOverflow(request.a, request.b);
+pub fn add(a: i64, b: i64) !i64 {
+    const sum = @addWithOverflow(a, b);
     if (sum[1] != 0) return error.Overflow;
     return sum[0];
 }
 ```
 
-The generator turns the request into a Dart record and the handler into a
-typed async method. After changing the interface, regenerate:
+The generator turns the inputs into positional Dart arguments and the handler
+into a typed async method. Single request structs are also supported and become
+named-field Dart records. After changing the interface, regenerate:
 
 ```sh
 dart run dart_zig:dart_zig generate
@@ -114,7 +108,7 @@ Future<void> main() async {
 
   try {
     final api = ZigApi(session);
-    print(await api.add((a: 20, b: 22))); // 42
+    print(await api.add(20, 22)); // 42
   } finally {
     await session.close();
   }
@@ -126,6 +120,9 @@ dart run bin/main.dart
 ```
 
 The build hook compiles your Zig library automatically.
+
+For context-aware handlers, typed events through `context.emit(...)`, and
+custom API module selection, see [Write your Zig API][handlers-guide].
 
 ## Sessions and builds
 
@@ -150,6 +147,8 @@ cooperative on the host event loop—not a native worker pool.
 See the [Web guide][web-guide] and [Flutter guide][flutter-guide] for platform
 setup and lifecycle integration.
 
+The bundled Flutter examples require **Flutter 3.47+**.
+
 ## Examples
 
 Each example is an independent package with its own Zig source and build hook.
@@ -158,6 +157,7 @@ Start with the smallest session-based application:
 ```sh
 cd example/calls_example
 dart pub get
+dart run dart_zig:dart_zig generate
 dart run bin/main.dart
 ```
 
@@ -186,7 +186,8 @@ dart run bin/main.dart
 [Typed signals](example/typed_signal_flutter_example/README.md)
 
 Run CLI examples with `dart run bin/main.dart` and Flutter examples with
-`flutter run`. Each example's README includes its setup.
+`flutter run`. Each example's README includes its setup. See the
+[example index](example/README.md) for the complete verification command.
 
 ## Documentation
 
@@ -201,16 +202,33 @@ Run CLI examples with `dart run bin/main.dart` and Flutter examples with
 
 ## Development
 
-With dependencies installed at the root and in the example packages, and
-Python 3 and Node.js available for integrity and Web checks, run:
+With a supported Zig compiler, Dart, Python 3, and Node.js available, run:
 
 ```sh
+dart pub get
 sh tool/verify.sh
 ```
 
-This checks Dart analysis and tests, Zig builds and tests, native examples, and
-Web/Wasm runners. Flutter builds run separately; see
-[CI](https://github.com/kingwill101/dart_zig/blob/main/.github/workflows/ci.yaml).
+This is the [CI](https://github.com/kingwill101/dart_zig/blob/main/.github/workflows/ci.yaml)
+check for both supported Zig versions. It runs:
+
+- Dart analysis and tests for generation, sessions, callbacks, signals, and cleanup.
+- Zig runtime and ownership tests, plus vendored Dart API integrity checks.
+- A dedicated native VM and Wasm fixture covering cross-language calls,
+  streams, callbacks, bridge behavior, lifecycle, and buffer ownership.
+
+**CI does not build or run example applications and does not require Flutter.**
+See [subsystem coverage](test/README.md) for the checks and their limits.
+
+To also regenerate and verify all example applications—including Flutter Web
+and Linux builds—run this opt-in release check with Flutter and Linux desktop
+build dependencies installed:
+
+```sh
+sh tool/verify_examples.sh
+```
+
+Publishing is a separate step; see the [release checklist](doc/releasing.md).
 
 [why-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/why-dart-zig.mdx
 [start-guide]: https://github.com/kingwill101/dart_zig/blob/main/docs/getting-started.mdx
