@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fractal_flutter_example/src/generated/generated.dart';
 
 import 'src/fractal_page.dart';

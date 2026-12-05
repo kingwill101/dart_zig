@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:fractal_flutter_example/src/generated/generated.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 enum _Scene {
   overview('Overview', -0.5, 0, 3.2),

@@ -2,6 +2,8 @@
 
 All examples use the current local package through path dependencies. Use Zig
 0.15.2 or 0.16.0; put the selected compiler on `PATH` before generating or building.
+The three Flutter examples require Flutter 3.47.0 or newer and use
+`package:material_ui/material_ui.dart` for Material widgets.
 
 ## Choose a starting point
 

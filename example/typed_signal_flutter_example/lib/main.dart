@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:typed_signal_flutter_example/src/generated/generated.dart';
 
 Future<void> main() async {
