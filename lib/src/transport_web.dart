@@ -120,6 +120,14 @@ final class WebTransport implements SessionTransport {
   int get liveBuffers => api.dz_web_live(0).toInt();
   @override
   int get liveBufferBytes => api.dz_web_live(1).toInt();
+
+  /// Schedules delivery after a custom host call mutates this Wasm runtime.
+  ///
+  /// Standard session operations already schedule work. Hosts calling their own
+  /// exports (for example to emit through a retained Zig event sender) must call
+  /// this afterward. This does not poll continuously or create a Web worker.
+  void notifyWork() => _schedule();
+
   void _schedule() {
     if (_scheduled || _destroyed || stopped) return;
     _scheduled = true;

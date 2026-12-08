@@ -3,6 +3,7 @@ const codec = @import("codec.zig");
 const frames = @import("frame.zig");
 const protocol = @import("protocol.zig");
 const events = @import("events.zig");
+const callbacks = @import("callbacks.zig");
 const route_id = @import("route_id.zig");
 const arch = @import("builtin").cpu.arch;
 const HandlerContext = if (arch == .wasm32 or arch == .wasm64)
@@ -52,6 +53,10 @@ pub fn validate(comptime Handler: type, comptime name: []const u8) void {
         if (param.type.? == *HandlerContext) @compileError("Invalid handler " ++ name ++ ": *dz.Context is only supported as the leading parameter");
     }
     if (info.return_type == null) @compileError("Invalid handler " ++ name ++ ": declare a return type");
+    inline for (info.params) |param| {
+        if (callbacks.isCallback(param.type.?) and !callbacks.isDeferred(callbacks.payloadType(info.return_type.?)))
+            @compileError("Invalid handler " ++ name ++ ": callback parameters require a Deferred result");
+    }
 }
 
 /// Shared exclusion policy for handler metadata and runtime dispatch.
@@ -79,7 +84,7 @@ fn buildExclusions(comptime Api: type) ExclusionFlags(Api) {
     if (@typeInfo(@TypeOf(options)) != .@"struct")
         @compileError("dart_zig_options must be a struct with an optional exclude field");
     inline for (@typeInfo(@TypeOf(options)).@"struct".fields) |field| {
-        if (!std.mem.eql(u8, field.name, "exclude"))
+        if (!std.mem.eql(u8, field.name, "exclude") and !std.mem.eql(u8, field.name, "object_capacity"))
             @compileError("Unknown dart_zig_options field '" ++ field.name ++ "'");
     }
     if (!@hasField(@TypeOf(options), "exclude")) return flags;
@@ -109,13 +114,11 @@ pub fn isExcluded(comptime Api: type, comptime name: []const u8) bool {
 pub fn responseType(comptime Handler: type) type {
     const info = @typeInfo(Handler).@"fn";
     const Return = info.return_type orelse @compileError("A typed handler must declare a return type");
-    return switch (@typeInfo(Return)) {
-        .error_union => |result| result.payload,
-        else => Return,
-    };
+    return callbacks.resultType(Return);
 }
 
 pub fn isStream(comptime Handler: type) bool {
+    if (isDeferred(Handler)) return false;
     const Response = responseType(Handler);
     return switch (@typeInfo(Response)) {
         .@"struct" => @hasDecl(Response, "Item") and @hasDecl(Response, "next"),
@@ -123,24 +126,17 @@ pub fn isStream(comptime Handler: type) bool {
     };
 }
 
-/// A decoded slice points into the input frame, which is released after dispatch.
-pub fn hasBorrowedRequest(comptime T: type) bool {
-    if (T == protocol.Text or T == []const u8) return true;
-    return switch (@typeInfo(T)) {
-        .pointer => true,
-        .@"struct" => |info| blk: {
-            inline for (info.fields) |field| {
-                if (hasBorrowedRequest(field.type)) break :blk true;
-            }
-            break :blk false;
-        },
-        else => false,
-    };
+pub fn isDeferred(comptime Handler: type) bool {
+    return callbacks.isDeferred(callbacks.payloadType(@typeInfo(Handler).@"fn".return_type.?));
 }
+
+/// A decoded slice points into the input frame, which is released after dispatch.
+pub const hasBorrowedRequest = @import("ownership.zig").hasBorrowedData;
 
 /// Calls public functions in Api by their derived route ID.
 pub fn dispatch(comptime Api: type, allocator: std.mem.Allocator, context: anytype, kind: frames.Kind, route: u32, bytes: []const u8) !void {
     comptime validateExclusions(Api);
+    if (try @import("objects.zig").dispatch(Api, context, kind, route, bytes)) return;
     inline for (@typeInfo(Api).@"struct".decls) |decl| {
         const handler = @field(Api, decl.name);
         if (comptime @typeInfo(@TypeOf(handler)) == .@"fn" and !isExcluded(Api, decl.name)) {
@@ -195,6 +191,8 @@ fn invoke(comptime handler: anytype, allocator: std.mem.Allocator, context: anyt
         const state = try allocator.create(State);
         state.* = .{ .allocator = allocator, .iterator = result };
         try context.deferStream(state, State.resumeStream, State.release);
+    } else if (comptime isDeferred(Handler)) {
+        try callbacks.finish(context, result);
     } else {
         var writer: codec.Writer = .{ .allocator = allocator, .max_bytes = context.runtime.output.max_bytes };
         defer writer.deinit();

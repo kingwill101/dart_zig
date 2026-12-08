@@ -146,7 +146,7 @@ pub const Values = struct {
       'unsupported nested types identify their declaration and field',
       () async {
         final project = await projectFor('''
-pub const Request = struct { child: struct { value: ?u8 } };
+pub const Request = struct { child: struct { value: []u8 } };
 pub fn bad(_: Request) void {}
 ''');
         await expectLater(
@@ -161,6 +161,68 @@ pub fn bad(_: Request) void {}
         );
       },
     );
+
+    test('generates nullable values and fixed arrays', () async {
+      final project = await projectFor('''
+pub const Request = struct { maybe: ?u16, values: [3]u8 };
+pub fn echo(value: Request) Request { return value; }
+''');
+      await generate(project);
+      final source = await File('${project.path}/lib/src/generated/api.g.dart')
+          .readAsString();
+      expect(source, contains('({int? maybe, List<int> values})'));
+      expect(source, contains('writer.boolean(value.maybe != null)'));
+      expect(source, contains('Expected array of length 3'));
+      expect(source, contains('List<int> values'));
+      expect(source, contains('reader.boolean() ?'));
+    });
+
+    test(
+      'generates nominal enums and tagged unions with numeric tags',
+      () async {
+        final project = await projectFor('''
+pub const Color = enum(u2) { red = 0, blue = 2 };
+pub const Choice = union(enum(u2)) { none, color: Color, count: u8 };
+pub const Request = struct { color: Color, choices: [2]Choice, maybe: ?Color };
+pub fn echo(value: Request) Request { return value; }
+''');
+        await generate(project);
+        final source = await File(
+          '${project.path}/lib/src/generated/api.g.dart',
+        ).readAsString();
+        expect(source, contains('enum Color { red, blue }'));
+        expect(source, contains('Color.red => 0'));
+        expect(source, contains('Color.blue => 2'));
+        expect(source, contains('sealed class Choice'));
+        expect(source, contains('writer.u8(switch'));
+        expect(source, contains('Unknown Choice tag'));
+        expect(source, contains('List<Choice> choices'));
+      },
+    );
+
+    test('rejects optionals without a non-null Dart state', () async {
+      for (final type in ['??u8', '?void', '?dz.protocol.Empty']) {
+        final project = await projectFor('''
+const dz = @import("dart_zig");
+pub const Request = struct { value: $type };
+pub fn bad(_: Request) void {}
+''');
+        await expectLater(
+          generate(project),
+          throwsA(
+            isA<ProcessException>().having(
+              (error) => error.message,
+              'message',
+              contains(
+                type == '??u8'
+                    ? 'Nested optional is unsupported'
+                    : 'has no non-null Dart representation',
+              ),
+            ),
+          ),
+        );
+      }
+    });
 
     test('invalid signatures identify the handler', () async {
       final project = await projectFor(

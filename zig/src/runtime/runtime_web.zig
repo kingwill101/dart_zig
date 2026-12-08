@@ -4,6 +4,8 @@ const buffers = @import("buffer.zig");
 const handles = @import("handles.zig");
 const Mutex = @import("../mutex.zig").Mutex;
 const typed_events = @import("events.zig");
+const SenderGate = @import("sender.zig").Gate;
+const ObjectRegistry = @import("object_registry.zig").Registry;
 const allocator = std.heap.wasm_allocator;
 const Task = struct {
     route: u32,
@@ -13,6 +15,8 @@ const Task = struct {
     finished: bool = false,
     scheduled: bool = false,
     continuation: ?*const fn (*Context, *anyopaque) anyerror!void = null,
+    callback_continuation: ?*const fn (*Context, *anyopaque, []const u8) anyerror!void = null,
+    callback_id: u32 = 0,
     state: ?*anyopaque = null,
     release: ?*const fn (*anyopaque) void = null,
     fn destroy(self: *Task) void {
@@ -21,7 +25,7 @@ const Task = struct {
     }
 };
 const Tasks = handles.HandleTable(*Task, Task.destroy);
-pub const Options = struct { messages: usize = 256, bytes: usize = 8 * 1024 * 1024, tasks: u32 = 256, workers: usize = 1 };
+pub const Options = struct { messages: usize = 256, bytes: usize = 8 * 1024 * 1024, tasks: u32 = 256, workers: usize = 1, object_capacity: u32 = 0 };
 pub const Dispatch = *const fn (*Context, frames.Kind, u32, []const u8) anyerror!void;
 pub const Context = struct {
     runtime: *Runtime,
@@ -60,9 +64,32 @@ pub const Context = struct {
     pub fn emitWithAttachment(self: *Context, comptime route: anytype, message: route.message, bytes: []const u8) !void {
         return typed_events.emitTyped(self, route.id, message, bytes);
     }
+    pub fn sender(self: *Context, comptime event: anytype) !typed_events.Sender(event.message) {
+        try self.check();
+        return self.runtime.sender(event);
+    }
     pub fn callback(self: *Context, id: u32, bytes: []const u8) !void {
         if (self.task.one_way) return error.InvalidOperationMode;
         try self.send(.callback, id, 0, bytes);
+    }
+    pub fn hasDeferredCallback(self: *Context) bool {
+        return self.task.callback_continuation != null;
+    }
+    /// Transfers state only after a successful callback enqueue during dispatch.
+    /// Web pumping is single-threaded; failed emission leaves ownership with caller.
+    pub fn deferCallback(self: *Context, callback_id: u32, bytes: []const u8, state: *anyopaque, resume_fn: *const fn (*Context, *anyopaque, []const u8) anyerror!void, release: *const fn (*anyopaque) void) !void {
+        if (self.task.streaming or self.task.one_way or self.task.finished or self.runtime.stopping.load(.acquire) or self.task.continuation != null or self.task.callback_continuation != null or self.task.state != null) return error.InvalidOperationMode;
+        self.task.state = state;
+        self.task.release = release;
+        self.task.callback_id = callback_id;
+        self.task.callback_continuation = resume_fn;
+        self.send(.callback, callback_id, 0, bytes) catch |err| {
+            self.task.callback_continuation = null;
+            self.task.callback_id = 0;
+            self.task.state = null;
+            self.task.release = null;
+            return err;
+        };
     }
     fn terminal(self: *Context, kind: frames.Kind, code: u32, bytes: []const u8) !void {
         if (self.task.one_way) return;
@@ -104,6 +131,8 @@ pub const Runtime = struct {
     pending_failure: ?struct { id: u64, err: anyerror } = null,
     tasks: Tasks,
     buffers: *buffers.Pool,
+    senders: *SenderGate,
+    objects: ?*ObjectRegistry = null,
     application: ?*anyopaque,
     dispatch: Dispatch,
     stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
@@ -125,7 +154,14 @@ pub const Runtime = struct {
         var tasks = try Tasks.init(allocator, options.tasks);
         errdefer tasks.deinit();
         const pool = try buffers.Pool.create(allocator, options.messages, options.bytes);
-        self.* = .{ .input = input, .output = output, .ready = ready, .tasks = tasks, .buffers = pool, .dispatch = dispatch, .application = application };
+        errdefer pool.close();
+        const senders = try SenderGate.create(allocator, self, options.bytes, senderDeliver, senderStopped);
+        errdefer {
+            senders.detach();
+            senders.release();
+        }
+        const object_store = if (options.object_capacity == 0) null else try ObjectRegistry.create(allocator, options.object_capacity);
+        self.* = .{ .input = input, .output = output, .ready = ready, .tasks = tasks, .buffers = pool, .senders = senders, .objects = object_store, .dispatch = dispatch, .application = application };
         return self;
     }
     fn enqueue(self: *Runtime, frame: frames.Frame) !void {
@@ -158,6 +194,19 @@ pub const Runtime = struct {
         const buffer = try self.buffers.copy(bytes);
         errdefer buffer.release();
         try self.enqueue(.{ .id = id, .route = route, .kind = .callback_result, .code = code, .buffer = buffer });
+    }
+    fn senderDeliver(pointer: *anyopaque, route: u32, bytes: []const u8) !void {
+        const self: *Runtime = @ptrCast(@alignCast(pointer));
+        try self.trySignal(route, bytes);
+    }
+    fn senderStopped(pointer: *anyopaque) bool {
+        const self: *Runtime = @ptrCast(@alignCast(pointer));
+        return self.stopping.load(.acquire);
+    }
+    pub fn sender(self: *Runtime, comptime event: anytype) !typed_events.Sender(event.message) {
+        if (event.kind != .signal and event.kind != .state) @compileError("An event sender requires a bound signal or state descriptor");
+        if (self.stopping.load(.acquire)) return error.Closed;
+        return typed_events.Sender(event.message).init(self.senders, event.id);
     }
     pub fn trySignal(self: *Runtime, route: u32, bytes: []const u8) !void {
         if (self.stopping.load(.acquire)) return error.Closed;
@@ -221,9 +270,25 @@ pub const Runtime = struct {
             var lease = self.tasks.acquire(message.id) catch continue;
             defer lease.release();
             var context: Context = .{ .runtime = self, .id = message.id, .task = lease.value.* };
+            if (context.task.finished) continue;
+            if (message.kind == .callback_result and context.task.callback_continuation != null and message.route != context.task.callback_id) continue;
             if (message.kind == .resume_stream) {
                 context.task.scheduled = false;
                 if (context.task.continuation) |resumeStream| resumeStream(&context, context.task.state.?) catch |err| self.failure(&context, err);
+            } else if (message.kind == .callback_result and context.task.callback_continuation != null) {
+                const state = context.task.state.?;
+                const release = context.task.release.?;
+                const resume_fn = context.task.callback_continuation.?;
+                context.task.state = null;
+                context.task.release = null;
+                context.task.callback_continuation = null;
+                context.task.callback_id = 0;
+                defer release(state);
+                if (message.code != 0) {
+                    context.fail(message.code, message.buffer.bytes) catch |err| self.failure(&context, err);
+                } else {
+                    resume_fn(&context, state, message.buffer.bytes) catch |err| self.failure(&context, err);
+                }
             } else if (message.code != 0) {
                 context.fail(message.code, message.buffer.bytes) catch |err| self.failure(&context, err);
             } else {
@@ -249,11 +314,14 @@ pub const Runtime = struct {
     }
     pub fn destroy(self: *Runtime) void {
         self.stop();
+        self.senders.detach();
         self.tasks.deinit();
+        if (self.objects) |store| store.deinit();
         self.input.deinit(allocator);
         self.output.deinit(allocator);
         self.ready.deinit(allocator);
         self.buffers.close();
+        self.senders.release();
         allocator.destroy(self);
     }
 };

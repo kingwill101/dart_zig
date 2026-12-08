@@ -27,7 +27,7 @@ fn applicationDispatch(context: *dz.Context, kind: dz.frames.Kind, route: u32, b
 }
 export fn dz_web_create(count: usize, bytes: usize, tasks: u32) ?*dz.Runtime {
     const application = if (comptime @hasDecl(app, "Application")) app.Application.create() catch return null else null;
-    return dz.Runtime.create(allocator, 0, .{ .messages = count, .bytes = bytes, .tasks = tasks }, applicationDispatch, application) catch {
+    return dz.Runtime.create(allocator, 0, .{ .messages = count, .bytes = bytes, .tasks = tasks, .object_capacity = dz.objects.capacity(app) }, applicationDispatch, application) catch {
         if (comptime @hasDecl(app, "Application")) application.destroy();
         return null;
     };

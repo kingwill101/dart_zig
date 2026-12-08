@@ -11,9 +11,8 @@ value for new subscribers; they do not retain a history of every update.
 ## Declare your endpoints
 
 Declare a named endpoint in `pub const events`. The generator creates a
-`SignalEndpoint<T>` on `ZigApi` for each name. The declaration helpers and
-value-only subscriptions shown here are pending release; existing explicit
-`.kind`/`.message` specifications and pack streams remain supported.
+`SignalEndpoint<T>` on `ZigApi` for each name. Explicit `.kind`/`.message`
+specifications and ownership-aware pack streams also remain supported.
 
 ```zig
 const dz = @import("dart_zig");
@@ -45,6 +44,59 @@ print(await next);
 attachments and dispose each received pack yourself. Decode failures and
 one-way handler failures remain on the endpoint's `.errors` stream; subscription
 overflow errors are forwarded by `.values` just as by `.stream`.
+
+## Emit after the handler returns
+
+**Unreleased:** owned event senders are available in the repository, not alpha.3.
+
+`context.emit(...)` borrows the current invocation. Acquire an owned sender
+when an application-owned producer needs to emit later:
+
+```zig
+var sender = try context.sender(events.notifications);
+defer sender.deinit();
+// This second owner remains valid after releasing the original:
+var producer_sender = try sender.retain();
+defer producer_sender.deinit();
+sender.deinit();
+
+try producer_sender.emit(.{ .bytes = "finished" });
+try producer_sender.emitWithAttachment(.{ .bytes = "image" }, image_bytes);
+```
+
+The type is `dz.EventSender(Message)`, bound to one event descriptor. It captures
+neither the context nor the original request. Native producers may send from
+their own threads; ordinary Dart subscriptions stay unchanged. When moving an
+owner into a long-running producer, perform its `deinit()` in that producer,
+not in the scope that transferred it.
+
+- Treat each sender value as move-only. Use `retain()` instead of copying an owner.
+  Call `deinit()` exactly once per owner (repeating it on the same variable is safe).
+  Do not race that variable's `deinit()` with `emit()` or `retain()`.
+- Metadata and attachment bytes are copied during `emit`. Keep the input data
+  valid for that call; acquiring a sender does not retain request payloads.
+- Senders are session-scoped, not task-scoped. Cancelling the originating call
+  does not stop an independent producer.
+- `Full` means no queue capacity: retry later, coalesce, or drop according to the
+  application's policy. Sends never wait for consumer capacity. `TooLarge` and
+  allocation/encoding errors also propagate.
+- Success means queue admission, not guaranteed delivery. Shutdown or port loss
+  may discard admitted events.
+- After session shutdown, sending returns `Closed`. Remaining owners keep only a
+  small disconnected delivery gate alive—not the runtime, workers, or buffer pool.
+  Release them when the producer ends.
+- A custom runtime allocator and the native library/Wasm instance must outlive
+  every sender owner. Still stop and join your producer before unloading its code.
+
+State senders use the same contract; latest-value caching remains in the Dart
+endpoint. This API does not add a second queue or native state store.
+`EventSender` is a Zig-owned object, not a generated Dart argument/result.
+Deferred callback state still rejects pointer-bearing values, including sender
+owners; hold producers in application-owned state instead.
+
+On Web, the same ownership API works between invocations, but it does not create
+threads. Hosts calling custom Wasm exports outside normal session operations must
+schedule delivery with `WebTransport.notifyWork()`; see [Web integration](/web-and-wasm#custom-host-producers).
 
 ## Read the latest state
 

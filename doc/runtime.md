@@ -27,7 +27,9 @@ A dispatch handler receives a `Context` and can:
 - `item(bytes)` and `end()` to produce a stream.
 - `signal(route, bytes)` to emit an event.
 - `callback(callbackId, bytes)` to request Dart work and return immediately.
-  A later `callback_result` frame resumes application dispatch.
+  A later `callback_result` frame resumes application dispatch for raw callbacks.
+  Typed `Callback(Input, Output)` handlers return `Deferred(Result)` instead;
+  the runtime resumes their owned continuation without application dispatch.
 - `check()` to cooperate with cancellation/shutdown during long work.
 
 A `Context` and its input bytes are borrowed for the dispatch invocation. Copy

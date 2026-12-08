@@ -10,45 +10,109 @@ replies. The callback may itself make another native call. This differs from
 a [signal](/signals-and-state), which sends a one-way message without waiting
 for an application result.
 
-## Register and invoke a callback
+## Generated callback parameters
 
-This snippet uses the generated API from the
-[callbacks example](https://github.com/kingwill101/dart_zig/tree/main/example/callbacks_example).
-Its explicit `protocol.zig` routes generate `ProtocolApi` and the codecs below;
-they are not names created by the default `init` handler.
+**Unreleased:** this API is available in the repository, not in alpha.3.
 
-Register a typed callback on the session and pass its ID to a native route:
+Declare a callback input and a deferred result in `handlers.zig`:
+
+```zig
+const dz = @import("dart_zig");
+
+pub fn transform(
+    context: *dz.Context,
+    value: i64,
+    callback: dz.Callback(i64, i64),
+) !dz.Deferred(i64) {
+    return callback.call(context, value);
+}
+```
+
+After regeneration, pass a synchronous or asynchronous Dart closure directly:
 
 ```dart
 await initializeZig();
 final session = createSession();
 try {
-  final api = ProtocolApi(session);
-  final callback = session.registerTypedCallback<int, int>(
-    (value) => api.add((a: value, b: value)),
-    input: const AskDartResponseCodec(),
-    output: const AskDartResponseCodec(),
-  );
-  try {
-    final result = await api.askDart((callbackId: callback.id, value: 21));
-    print(result);
-  } finally {
-    callback.dispose();
-  }
+  final api = ZigApi(session);
+  final result = await api.transform(21, (value) async => value * 2);
+  print(result); // 42
 } finally {
   await session.close();
 }
 ```
 
-## How Zig waits for Dart
+The SDK generates codecs and manages registration IDs. Registration lasts until
+the original operation succeeds, fails, is cancelled, or its session closes.
+Synchronous encoding/admission failures also remove registrations. `startTransform`
+provides explicit cancellation and accepts the same arguments plus named `timeout`.
 
-The example's Zig dispatcher sends a callback frame, returns control to the runtime,
-and resumes when Dart's result arrives. It works with one native worker because
-the worker is free while Dart handles the callback.
+`Callback(void, Output)` generates a zero-argument Dart closure;
+`Callback(Input, void)` accepts a closure returning `FutureOr<void>`.
+Callbacks are supported only as top-level parameters of handlers returning
+`Deferred(Result)` (optionally in an error union), not nested message fields
+or streaming handlers.
 
-## Dispose the registration
+## Continue in Zig after the reply
 
-Dispose a registration when it is no longer needed. Closing the session also
-cleans up its registrations. Unregistering prevents later invocations but
-cannot interrupt a Dart callback already running. A cancelled or closed
-native request discards a late callback result.
+Use `then` when the operation has more work to do:
+
+```zig
+const Offset = struct { value: i64 };
+
+fn addOffset(_: *dz.Context, state: Offset, reply: i64) !i64 {
+    const sum = @addWithOverflow(state.value, reply);
+    if (sum[1] != 0) return error.Overflow;
+    return sum[0];
+}
+
+pub fn adjusted(
+    context: *dz.Context,
+    value: i64,
+    callback: dz.Callback(i64, i64),
+) !dz.Deferred(i64) {
+    return callback.then(context, value, Offset{ .value = 2 }, addOffset);
+}
+```
+
+The continuation takes `(context, state, reply)` and returns the final result,
+an error union, or another `Deferred(Result)` to chain a callback. There is at
+most one outstanding typed callback per operation. For a cached/immediate result,
+return `.{ .done = value }` without invoking the callback.
+
+This is continuation-based execution, **not stack-suspending Zig `await`**.
+The worker returns to the pool while Dart awaits its `Future`; the SDK invokes
+the continuation with a fresh borrowed context when the reply arrives.
+Applications do not implement a dispatcher or process callback-result frames.
+
+## Ownership and cancellation
+
+- On successful `then`, the SDK owns the copied state value and calls its optional
+  `deinit()` exactly once. If `then` fails before transfer, the caller still owns
+  state. State size is bounded by the session byte limit.
+- State must be value data: pointers, slices, and nested pointer-bearing arrays,
+  vectors, optionals, or unions are rejected. Owned pointers are not distinguished
+  from borrowed ones in this first implementation.
+- The continuation receives a copy of SDK-owned state, not a second ownership
+  lease. Do not explicitly destroy it or transfer an owned handle into another
+  continuation without separately retaining it.
+- Neither the context nor decoded reply text/bytes may escape the invocation.
+  Callback input is encoded before returning; reply data is encoded before its
+  frame is released.
+- Cleanup may run on a worker or a cancellation/shutdown thread. A state destructor
+  must be thread-safe, must not reenter its owning runtime, and must not assume a
+  particular worker.
+- Dart callback errors fail the original operation. Cancellation does not forcibly
+  stop Dart code already running; late replies are discarded.
+- A callback may call Zig again, even with one worker. Task capacity must allow
+  both the waiting operation and its nested call; one task slot is not sufficient.
+
+See the [callbacks example](https://github.com/kingwill101/dart_zig/tree/main/example/callbacks_example)
+for a complete generated round trip with reentry.
+
+## Low-level integrations
+
+`registerTypedCallback`, `registerCallback`, and `context.callback` remain available
+for explicit protocols and custom dispatchers. These registrations are managed by
+the application (or session cleanup), rather than the generated per-call scope.
+Use the generated API above for ordinary application handlers.

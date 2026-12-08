@@ -51,6 +51,39 @@ See `example/native_requests_example` for request/reply and backpressure, and
 `example/runtime_features_example/demo/native_lifecycle.dart` for failed posts
 and receiving-isolate exit. These are integration building blocks, not an fx SDK.
 
+## Owned session event senders
+
+The unreleased `context.sender(event)` API returns a `dz.EventSender(Message)`
+bound to a declared signal/state. It can be moved into an application-owned
+producer or independently retained with `retain()`. Unlike `Context`, the sender
+can outlive the handler and emit from native threads.
+
+`emit(value)` and `emitWithAttachment(value, bytes)` synchronously encode/copy
+payloads into the existing bounded session transport. Handle `Full`, `TooLarge`,
+`Closed`, and allocation/encoding errors explicitly. Success is admission, not
+proof of delivery; failed port notifications may stop the runtime after enqueue.
+
+Each owner calls `deinit()` when finished. Do not copy an owning value without
+retaining it, or release a given owner concurrently with use of that owner.
+Runtime destruction disconnects a separately reference-counted gate before freeing
+queues/pools. Outstanding senders cannot keep workers alive and return `Closed`
+after shutdown. This does not make raw runtime pointers safe to retain.
+
+The gate uses the runtime's allocator, which must outlive all sender owners
+(the standard native asset uses the process allocator). Keep the native code
+loaded and stop/join producer threads before unloading it. Sender ownership is
+independent of the originating operation's cancellation.
+
+Low-level `Runtime.Options.wake` callbacks are notifications only. They may run
+under runtime and delivery-gate locks: do not call runtime/sender APIs, release
+even a different sender owner, or wait for work that does so inside a wake.
+The standard Dart port notification satisfies this contract.
+
+For Web producers invoked through custom exports, call
+`WebTransport.notifyWork()` after the export to schedule the existing pump;
+standard session operations do this automatically. No continuous polling or
+additional worker scheduler is introduced.
+
 ## Buffer ownership
 
 `NativeBuffer.view` is borrowed. Since alpha.2, `asOwnedView()` uses Dart FFI's

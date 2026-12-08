@@ -6,6 +6,8 @@ const frames = @import("frame.zig");
 const handles = @import("handles.zig");
 const events = @import("event.zig");
 const typed_events = @import("events.zig");
+const SenderGate = @import("sender.zig").Gate;
+const ObjectRegistry = @import("object_registry.zig").Registry;
 const CancellationToken = @import("cancellation.zig").CancellationToken;
 const Frame = frames.Frame;
 fn isTerminal(kind: frames.Kind) bool {
@@ -18,6 +20,8 @@ const Task = struct {
     one_way: bool = false,
     dispatch_mutex: Mutex = .{},
     continuation: ?*const fn (*Context, *anyopaque) anyerror!void = null,
+    callback_continuation: ?*const fn (*Context, *anyopaque, []const u8) anyerror!void = null,
+    callback_id: u32 = 0,
     state: ?*anyopaque = null,
     release_state: ?*const fn (*anyopaque) void = null,
     scheduled: bool = false,
@@ -37,6 +41,9 @@ pub const Options = struct {
     bytes: usize = 8 * 1024 * 1024,
     tasks: u32 = 256,
     workers: usize = 1,
+    object_capacity: u32 = 0,
+    /// Notification only: may run under runtime/delivery-gate locks. Must not
+    /// call runtime or sender APIs (including deinit), or wait for work that does.
     wake: *const fn (i64) bool = api.wake,
 };
 
@@ -91,9 +98,38 @@ pub const Context = struct {
     pub fn emitWithAttachment(self: *Context, comptime route: anytype, message: route.message, bytes: []const u8) !void {
         return typed_events.emitTyped(self, route.id, message, bytes);
     }
+    /// Acquires an event sender owned independently of this borrowed context/task.
+    pub fn sender(self: *Context, comptime event: anytype) !typed_events.Sender(event.message) {
+        try self.check();
+        return self.runtime.sender(event);
+    }
     pub fn callback(self: *Context, callback_id: u32, bytes: []const u8) !void {
         if (self.task.one_way) return error.InvalidOperationMode;
         try self.send(.callback, callback_id, 0, bytes);
+    }
+    pub fn hasDeferredCallback(self: *Context) bool {
+        return self.task.callback_continuation != null;
+    }
+    /// Called only during dispatch, under its task lease and dispatch mutex.
+    /// Replies may enqueue concurrently but cannot resume before this returns.
+    /// Ownership transfers only on successful emission; failure restores empty state.
+    pub fn deferCallback(self: *Context, callback_id: u32, bytes: []const u8, state: *anyopaque, resume_fn: *const fn (*Context, *anyopaque, []const u8) anyerror!void, release: *const fn (*anyopaque) void) !void {
+        if (self.task.streaming or self.task.one_way or self.task.finished.load(.acquire) or self.task.token.cancelled.load(.acquire) or self.runtime.stopping.load(.acquire) or self.task.continuation != null or self.task.callback_continuation != null or self.task.state != null) return error.InvalidOperationMode;
+        self.runtime.mutex.lock();
+        self.task.state = state;
+        self.task.release_state = release;
+        self.task.callback_id = callback_id;
+        self.task.callback_continuation = resume_fn;
+        self.runtime.mutex.unlock();
+        self.send(.callback, callback_id, 0, bytes) catch |err| {
+            self.runtime.mutex.lock();
+            self.task.callback_continuation = null;
+            self.task.callback_id = 0;
+            self.task.state = null;
+            self.task.release_state = null;
+            self.runtime.mutex.unlock();
+            return err;
+        };
     }
 
     fn terminal(self: *Context, kind: frames.Kind, code: u32, bytes: []const u8) !void {
@@ -144,6 +180,8 @@ pub const Runtime = struct {
     prefer_ready: bool = false,
     tasks: Tasks,
     buffers: *buffers.Pool,
+    senders: *SenderGate,
+    objects: ?*ObjectRegistry = null,
     work: events.Event,
     clock: events.Clock,
     threads: []std.Thread,
@@ -161,6 +199,8 @@ pub const Runtime = struct {
     copied_bytes: u64 = 0,
     log_drops: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
 
+    /// Allocator must support worker/producer threads and outlive the runtime,
+    /// every leased buffer, and every owned event sender derived from it.
     pub fn create(allocator: std.mem.Allocator, port: i64, options: Options, dispatch: Dispatch, application: ?*anyopaque) !*Runtime {
         if (port <= 0 or options.workers == 0 or options.workers > 64) return error.InvalidLimits;
         const self = try allocator.create(Runtime);
@@ -186,7 +226,14 @@ pub const Runtime = struct {
         errdefer pool.close();
         const threads = try allocator.alloc(std.Thread, options.workers);
         errdefer allocator.free(threads);
-        self.* = .{ .allocator = allocator, .input = input, .output = output, .pending_output = pending_output, .regular_output_limit = options.messages, .ready = ready, .tasks = tasks, .buffers = pool, .work = work, .clock = clock, .threads = threads, .port = port, .wake = options.wake, .dispatch = dispatch, .application = application };
+        const senders = try SenderGate.create(allocator, self, options.bytes, senderDeliver, senderStopped);
+        errdefer {
+            senders.detach();
+            senders.release();
+        }
+        const object_store = if (options.object_capacity == 0) null else try ObjectRegistry.create(allocator, options.object_capacity);
+        errdefer if (object_store) |store| store.deinit();
+        self.* = .{ .allocator = allocator, .input = input, .output = output, .pending_output = pending_output, .regular_output_limit = options.messages, .ready = ready, .tasks = tasks, .buffers = pool, .senders = senders, .objects = object_store, .work = work, .clock = clock, .threads = threads, .port = port, .wake = options.wake, .dispatch = dispatch, .application = application };
         errdefer {
             self.stop();
             for (self.threads[0..self.started]) |thread| thread.join();
@@ -289,6 +336,23 @@ pub const Runtime = struct {
         self.wakeDartLocked();
     }
 
+    fn senderDeliver(pointer: *anyopaque, route: u32, bytes: []const u8) !void {
+        const self: *Runtime = @ptrCast(@alignCast(pointer));
+        try self.trySignal(route, bytes);
+    }
+
+    fn senderStopped(pointer: *anyopaque) bool {
+        const self: *Runtime = @ptrCast(@alignCast(pointer));
+        return self.stopping.load(.acquire);
+    }
+
+    /// Requires a live borrowed Runtime; the returned owner may outlive it.
+    pub fn sender(self: *Runtime, comptime event: anytype) !typed_events.Sender(event.message) {
+        if (event.kind != .signal and event.kind != .state) @compileError("An event sender requires a bound signal or state descriptor");
+        if (self.stopping.load(.acquire)) return error.Closed;
+        return typed_events.Sender(event.message).init(self.senders, event.id);
+    }
+
     /// Nonblocking unsolicited signal; Full leaves the caller's bytes untouched.
     pub fn trySignal(self: *Runtime, route: u32, bytes: []const u8) !void {
         if (bytes.len > self.output.max_bytes) return error.TooLarge;
@@ -362,6 +426,7 @@ pub const Runtime = struct {
             defer lease.release();
             lease.value.*.dispatch_mutex.lock();
             defer lease.value.*.dispatch_mutex.unlock();
+            if (lease.value.*.finished.load(.acquire)) continue;
             var context: Context = .{ .runtime = self, .id = message.id, .task = lease.value.* };
             context.check() catch |err| {
                 self.finishError(&context, err);
@@ -377,10 +442,25 @@ pub const Runtime = struct {
                 self.schedule(message.id, context.task) catch |err| self.finishError(&context, err);
                 continue;
             }
+            if (message.kind == .callback_result and context.task.callback_continuation != null and message.route != context.task.callback_id) continue;
+            if (message.kind == .callback_result and context.task.callback_continuation != null) {
+                const state = context.task.state.?;
+                const release = context.task.release_state.?;
+                const resume_fn = context.task.callback_continuation.?;
+                context.task.state = null;
+                context.task.release_state = null;
+                context.task.callback_continuation = null;
+                context.task.callback_id = 0;
+                defer release(state);
+                if (message.code != 0) {
+                    context.fail(message.code, message.buffer.bytes) catch |err| self.finishError(&context, err);
+                } else {
+                    resume_fn(&context, state, message.buffer.bytes) catch |err| self.finishError(&context, err);
+                }
+                continue;
+            }
             if (message.code != 0) {
-                context.fail(message.code, message.buffer.bytes) catch |err| {
-                    self.finishError(&context, err);
-                };
+                context.fail(message.code, message.buffer.bytes) catch |err| self.finishError(&context, err);
                 continue;
             }
             self.dispatch(&context, message.kind, message.route, message.buffer.bytes) catch |err| {
@@ -429,13 +509,18 @@ pub const Runtime = struct {
         }
     }
 
-    /// Call from the owner after all external FFI users have stopped.
+    /// Call from the owner after all raw external FFI users have stopped.
+    /// Owned event senders are detached here and may outlive the runtime.
     /// Handlers must cooperate with cancellation; arbitrary application work
     /// cannot be forcibly interrupted. Output buffers already leased remain valid.
     pub fn destroy(self: *Runtime) void {
         self.stop();
+        // Never detach from stop(): wake failure can call it while sender delivery
+        // holds the gate and runtime locks. Detach here before freeing any target.
+        self.senders.detach();
         for (self.threads[0..self.started]) |thread| thread.join();
         self.tasks.deinit();
+        if (self.objects) |store| store.deinit();
         self.input.deinit(self.allocator);
         self.output.deinit(self.allocator);
         self.pending_output.deinit(self.allocator);
@@ -443,6 +528,7 @@ pub const Runtime = struct {
         self.work.deinit();
         self.buffers.close();
         self.allocator.free(self.threads);
+        self.senders.release();
         self.allocator.destroy(self);
     }
 };

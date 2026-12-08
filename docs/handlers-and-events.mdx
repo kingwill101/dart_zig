@@ -62,6 +62,8 @@ run cooperatively on the host event loop.
 | `pub fn work(context: *dz.Context, request: Request) !Result` | `await api.work(request)` |
 | `pub fn subtract(context: *dz.Context, a: i64, b: i64) !i64` | `await api.subtract(50, 8)` |
 
+Generated message schemas require fixed-width integers: `usize` and `isize`
+are rejected because their wire widths differ between native and Wasm.
 Use a plain return when a function cannot fail, an error union when it can, and
 `void` when it has no result. Zig errors are reported as failed Dart calls.
 Multiple inputs become positional Dart parameters in declaration order. Their
@@ -77,7 +79,65 @@ Keep helper functions private, in implementation modules, or explicitly excluded
 every non-excluded public function in the handler root is part of the generated API. Generic handlers and variadic
 functions are not supported.
 
+## Enums and tagged unions
+
+**Unreleased:** named exhaustive enums become Dart enums. Named tagged unions
+become sealed Dart classes with typed variants:
+
+```zig
+pub const Color = enum(u8) { red = 1, blue = 7 };
+pub const Outcome = union(enum(u8)) {
+    missing = 2,
+    count: u32 = 9,
+    color: Color = 20,
+};
+pub fn echo(value: Outcome) Outcome {
+    return value;
+}
+```
+
+```dart
+final result = await api.echo(const Outcome.color(Color.blue));
+switch (result) {
+  case OutcomeMissing():
+    print('missing');
+  case OutcomeCount(:final value):
+    print(value);
+  case OutcomeColor(:final value):
+    print(value);
+}
+```
+
+Variants have factory constructors such as `Outcome.count(42)` and concrete
+classes such as `OutcomeCount`, whose `value` field has the payload's Dart type.
+An empty variant has no payload argument. These types compose with records,
+optionals, fixed arrays, callbacks, and native-object signatures.
+
+The same Zig type reuses one Dart declaration across routes. Public Dart names
+come from the named Zig declarations and must start uppercase; two distinct
+types with the same short name cause an error, as do collisions with object
+wrappers, route codecs, reserved Dart names, or generated variant classes.
+Rename the Zig declaration rather than relying on automatic suffixes.
+Inline anonymous enum/union types are rejected; assign them named declarations.
+
+Wire tags preserve Zig's numeric values, **not Dart enum indexes**. The backing
+integer is widened to the next supported 8-, 16-, or 32-bit width while retaining
+its signedness, identically on native and Wasm. Use explicit numeric tags when
+their values must stay stable across protocol revisions. Pointer-sized and
+greater-than-32-bit backing types are rejected.
+
+Unknown tags fail decoding. Nonexhaustive enums, empty enums, empty unions, and
+untagged unions are not supported. Union payloads retain the same borrowing
+rules as ordinary fields: text and bytes must be copied before retention, and
+borrowed payloads cannot be captured in deferred state or retained stream inputs.
+
 ## Use context only when needed
+
+For asynchronous Dart work, the unreleased generated callback API accepts
+`dz.Callback(Input, Output)` parameters and a `dz.Deferred(Result)` return.
+Use `callback.call(context, input)` to forward the reply or `callback.then(...)`
+for a typed continuation. See [Dart callbacks](/callbacks) for ownership,
+chaining, and cancellation; application-written dispatch is not required.
 
 Import `const dz = @import("dart_zig");` and put `*dz.Context` first when a handler
 needs to check cancellation or emit events. Long CPU loops should call
@@ -88,6 +148,95 @@ The context is borrowed for the invocation. Do not save it or pass it to work
 that outlives the invocation. Request text and byte slices also borrow the input
 frame: copy them into owned storage before retaining them. Multiple workers may
 run handlers concurrently, so synchronize shared mutable application state.
+
+## Session-owned native objects
+
+**Unreleased:** declare an object table alongside ordinary handlers. The SDK
+generates factories, methods, codecs, and lifetime routing on native and Wasm:
+
+```zig
+pub const objects = .{ .Counter = Counter };
+pub const dart_zig_options = .{ .object_capacity = 64 };
+
+const Counter = struct {
+    value: i32,
+
+    pub fn init(initial: i32) @This() {
+        return .{ .value = initial };
+    }
+
+    pub fn add(self: *@This(), delta: i32) !i32 {
+        const sum = @addWithOverflow(self.value, delta);
+        if (sum[1] != 0) return error.Overflow;
+        self.value = sum[0];
+        return self.value;
+    }
+};
+```
+
+```dart
+final counter = await api.createCounter(10);
+try {
+  print(await counter.add(5)); // 15
+} finally {
+  await counter.close();
+}
+```
+
+Object table names become Dart class names and must start with an uppercase
+letter. A public `init` returns the object's owned value or an error union.
+Every other public function except `deinit` becomes a method, beginning with
+`*Self` or `*const Self`. An optional `*dz.Context` comes first in `init`, or
+immediately after `self` in methods. Zero and multiple inputs work like ordinary
+handlers. Keep helpers private. Generated lifecycle names and Dart built-in
+member names are reserved.
+
+Optional `pub fn deinit(self: *Self) void` releases the value's resources.
+Failed `init` must clean up its own partial resources. After a successful
+`init`, the SDK owns the value and runs `deinit` even if registration or result
+encoding fails. Return a move-safe value: do not keep pointers to constructor
+stack storage or to the returned value's original address. Inputs and context
+are borrowed; copy text/byte slices before storing them.
+
+### Lifetime and concurrency
+
+- Objects belong to their original session. Private generation-checked
+  identities detect stale, cross-session, and wrong-type use within one asset;
+  no raw pointer crosses into Dart. Native-object references cannot be passed
+  as ordinary message arguments or returned from other methods in this version.
+- `close()` immediately rejects new wrapper calls and returns the same future
+  on repeated calls, including failures. Native removal rejects new leases;
+  already-acquired leases may finish, and delay destruction until released.
+  A close acknowledgment is not a join of those running methods.
+- Session shutdown waits for workers and destroys all remaining objects,
+  including abandoned factory results and objects whose close request failed.
+  There is no GC finalizer or ownership-handoff acknowledgment.
+- Factories expose only a `Future`, without individual cancellation or timeout.
+  Discarding that future does not cancel creation. Successfully registered
+  objects consume capacity until explicit close or session shutdown.
+- `object_capacity` defaults to 64 shared slots per session, independently of
+  pending-call capacity. Closing objects with active leases still occupy slots.
+  Registration can fail with `Full` after `init`; its value is then destroyed.
+- Methods execute synchronously and serialize **per object**, not in guaranteed
+  submission order. Concurrent calls to different objects can run in parallel.
+  Native mutex waiters occupy workers, including a waiter cancelled while
+  blocked. Keep methods short; long work should check cancellation cooperatively.
+  Timeouts do not roll back side effects.
+- `deinit` must be short and thread-agnostic: explicit close/last-lease release
+  may run on a worker, but session teardown runs remaining destructors on the
+  caller thread, potentially the Dart isolate. Never wait for Dart or reenter
+  object/session operations from `deinit`. Do not retain `self` for background
+  work beyond the synchronous method's lease.
+
+Method inputs/results use the existing message types and fixed-width integers,
+not `usize`/`isize` (native and Wasm have different pointer widths). Private
+object storage has no such wire restriction. Deferred callbacks, streams,
+transferring objects between sessions, and asynchronous destruction are not
+supported for object methods yet.
+
+Custom application modules that delegate to `dz.handlers.dispatch` must expose
+the same `objects` table and `dart_zig_options` as the typed API module. Standard
+generated applications already use one module for both.
 
 ## Declare and emit events
 

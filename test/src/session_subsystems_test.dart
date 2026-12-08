@@ -14,9 +14,106 @@ class _ByteCodec implements BinaryCodec<int> {
   int decode(Uint8List bytes) => bytes.single;
 }
 
+class _UnprintableError {
+  @override
+  String toString() => throw StateError('error formatter failed');
+}
+
 void main() {
   const codec = _ByteCodec();
   final nativeError = isA<NativeException>();
+
+  test(
+    'callback errors with a throwing toString still reply with failure',
+    () async {
+      late int callbackId;
+      final session = NativeSession(
+        transport: MemoryTransport(
+          handler: (context, bytes) async {
+            await context.complete(await context.callback(callbackId, bytes));
+          },
+        ),
+      );
+      addTearDown(session.close);
+      callbackId = session.registerCallback((_) => throw _UnprintableError());
+      await expectLater(
+        session
+            .call(1, codec.encode(7))
+            .result
+            .timeout(const Duration(seconds: 2)),
+        throwsA(nativeError),
+      );
+    },
+  );
+
+  test(
+    'a callback cancelled earlier in the drained batch is not invoked',
+    () async {
+      late int firstId;
+      late int secondId;
+      final session = NativeSession(
+        transport: MemoryTransport(
+          handler: (context, bytes) async {
+            await context.complete(
+              await context.callback(
+                context.route == 1 ? firstId : secondId,
+                bytes,
+              ),
+            );
+          },
+        ),
+      );
+      addTearDown(session.close);
+      late NativeCall second;
+      var secondInvocations = 0;
+      firstId = session.registerCallback((bytes) {
+        second.cancel();
+        return bytes;
+      });
+      secondId = session.registerCallback((bytes) {
+        secondInvocations++;
+        return bytes;
+      });
+      final first = session.call(1, codec.encode(7));
+      second = session.call(2, codec.encode(9));
+      final cancelled = expectLater(second.result, throwsA(nativeError));
+      expect(await first.result, [7]);
+      await cancelled;
+      expect(secondInvocations, 0);
+    },
+  );
+
+  test(
+    'failed scoped callback registration rolls back the raw registration',
+    () async {
+      final session = NativeSession(
+        transport: MemoryTransport(
+          handler: (context, bytes) async {
+            await context.complete(await context.callback(1, bytes));
+          },
+        ),
+      );
+      addTearDown(session.close);
+      await session.cleanup.close();
+      var called = false;
+      expect(
+        () => session.registerTypedCallback<int, int>(
+          (value) {
+            called = true;
+            return value;
+          },
+          input: codec,
+          output: codec,
+        ),
+        throwsStateError,
+      );
+      await expectLater(
+        session.call(1, codec.encode(7)).result,
+        throwsA(nativeError),
+      );
+      expect(called, isFalse);
+    },
+  );
 
   test('typed callbacks round-trip, reenter, and unregister', () async {
     late int callbackId;

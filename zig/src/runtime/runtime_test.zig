@@ -9,6 +9,101 @@ const handlers = @import("handlers.zig");
 const typed_events = @import("events.zig");
 const protocol = @import("protocol.zig");
 const codec = @import("codec.zig");
+const objects = @import("objects.zig");
+
+// Zig 0.15's aggregate test discovery otherwise enters Runtime's recursive
+// Dispatch/Context type resolution from the object fixture in the wrong order.
+// Resolve the public context layout before instantiating those test fixtures.
+comptime {
+    _ = @sizeOf(Context);
+}
+
+const ObjectState = struct {
+    release: Event,
+    entered: std.atomic.Value(bool) = .init(false),
+    destroyed: std.atomic.Value(u32) = .init(0),
+};
+const ObjectApi = struct {
+    pub const objects = .{ .Resource = Resource };
+    const Resource = struct {
+        state: *ObjectState,
+        pub fn init(context: *Context) @This() {
+            return .{ .state = @ptrCast(@alignCast(context.runtime.application.?)) };
+        }
+        pub fn deinit(self: *@This()) void {
+            _ = self.state.destroyed.fetchAdd(1, .seq_cst);
+        }
+        pub fn block(self: *@This()) u8 {
+            self.state.entered.store(true, .release);
+            self.state.release.wait();
+            return 42;
+        }
+    };
+};
+fn dispatchObjects(context: *Context, kind: frames.Kind, route: u32, bytes: []const u8) anyerror!void {
+    try handlers.dispatch(ObjectApi, std.testing.allocator, context, kind, route, bytes);
+}
+
+test "object identity encoding failure destroys the unpublished object and frees its slot" {
+    var state: ObjectState = .{ .release = try Event.init() };
+    defer state.release.deinit();
+    const runtime = try Runtime.create(std.testing.allocator, 1, .{
+        .messages = 8,
+        .bytes = 8,
+        .tasks = 8,
+        .wake = wake,
+        .object_capacity = 1,
+    }, dispatchObjects, &state);
+    defer runtime.destroy();
+    for (0..2) |index| {
+        _ = try runtime.submit(objects.route("Resource", "init"), .call, &.{}, 0);
+        try waitForOutput(runtime, 1);
+        const response = try next(runtime);
+        defer response.owner.release();
+        try std.testing.expectEqual(@as(u32, @intFromEnum(frames.Kind.failure)), response.kind);
+        try std.testing.expectEqualStrings("TooLarge", response.data[0..response.length]);
+        try std.testing.expectEqual(@as(u32, @intCast(index + 1)), state.destroyed.load(.acquire));
+    }
+}
+
+test "object close removes admission but an executing method keeps its lease" {
+    var state: ObjectState = .{ .release = try Event.init() };
+    defer state.release.deinit();
+    const runtime = try Runtime.create(std.testing.allocator, 1, .{
+        .messages = 8,
+        .bytes = 256,
+        .tasks = 8,
+        .workers = 2,
+        .wake = wake,
+        .object_capacity = 1,
+    }, dispatchObjects, &state);
+    defer runtime.destroy();
+    // An assertion failure must still unblock the worker before destroy joins it.
+    defer state.release.signal();
+    _ = try runtime.submit(objects.route("Resource", "init"), .call, &.{}, 0);
+    try waitForOutput(runtime, 1);
+    const created = try next(runtime);
+    defer created.owner.release();
+    const identity = created.data[0..created.length];
+    _ = try runtime.submit(objects.route("Resource", "block"), .call, identity, 0);
+    const clock = try Clock.init();
+    while (!state.entered.load(.acquire)) {
+        if (clock.monotonicNs() > 5 * std.time.ns_per_s) return error.Timeout;
+        std.Thread.yield() catch {};
+    }
+    _ = try runtime.submit(objects.route("Resource", "close"), .call, identity, 0);
+    try waitForOutput(runtime, 1);
+    const closed = try next(runtime);
+    defer closed.owner.release();
+    try std.testing.expectEqual(@as(u32, @intFromEnum(frames.Kind.result)), closed.kind);
+    try std.testing.expectEqual(@as(u32, 0), state.destroyed.load(.acquire));
+    state.release.signal();
+    try waitForOutput(runtime, 1);
+    const result = try next(runtime);
+    defer result.owner.release();
+    try std.testing.expectEqualSlices(u8, &.{42}, result.data[0..result.length]);
+    try std.testing.expectEqual(@as(u32, 1), state.destroyed.load(.acquire));
+}
 
 const TypedApi = struct {
     pub const dart_zig_options = .{ .exclude = .{"debugHelper"} };
@@ -282,6 +377,148 @@ const Stream = struct {
         std.testing.allocator.destroy(self);
     }
 };
+
+var callback_releases: std.atomic.Value(u32) = .init(0);
+var callback_resumes: std.atomic.Value(u32) = .init(0);
+var callback_dispatches: std.atomic.Value(u32) = .init(0);
+const CallbackState = struct { stage: u8 = 0 };
+
+fn releaseCallback(pointer: *anyopaque) void {
+    const state: *CallbackState = @ptrCast(@alignCast(pointer));
+    std.testing.allocator.destroy(state);
+    _ = callback_releases.fetchAdd(1, .seq_cst);
+}
+
+fn resumeCallback(context: *Context, pointer: *anyopaque, bytes: []const u8) !void {
+    const state: *CallbackState = @ptrCast(@alignCast(pointer));
+    _ = callback_resumes.fetchAdd(1, .seq_cst);
+    if (state.stage == 0) {
+        try std.testing.expectEqualSlices(u8, "one", bytes);
+        const next_state = try std.testing.allocator.create(CallbackState);
+        errdefer std.testing.allocator.destroy(next_state);
+        next_state.* = .{ .stage = 1 };
+        try context.deferCallback(22, "second", next_state, resumeCallback, releaseCallback);
+    } else {
+        try std.testing.expectEqualSlices(u8, "two", bytes);
+        try context.complete("done");
+    }
+}
+
+fn dispatchCallback(context: *Context, _: frames.Kind, route: u32, _: []const u8) !void {
+    if (route == 10) return context.complete("barrier");
+    _ = callback_dispatches.fetchAdd(1, .seq_cst);
+    const state = try std.testing.allocator.create(CallbackState);
+    errdefer std.testing.allocator.destroy(state);
+    state.* = .{};
+    try context.deferCallback(11, "first", state, resumeCallback, releaseCallback);
+}
+
+test "deferred callback replies chain and release each transferred state once" {
+    callback_releases.store(0, .seq_cst);
+    callback_resumes.store(0, .seq_cst);
+    const runtime = try Runtime.create(std.testing.allocator, 1, .{ .messages = 8, .bytes = 64, .tasks = 4, .wake = wake }, dispatchCallback, null);
+    defer runtime.destroy();
+    const id = try runtime.submit(9, .call, &.{}, 0);
+    try waitForOutput(runtime, 1);
+    const first = try next(runtime);
+    defer first.owner.release();
+    try std.testing.expectEqual(@as(u32, 11), first.route);
+    // A misrouted error reply must not consume the awaited continuation.
+    try runtime.callbackReply(id, 99, 1, "wrong callback");
+    try runtime.callbackReply(id, 11, 0, "one");
+    try waitForOutput(runtime, 1);
+    const second = try next(runtime);
+    defer second.owner.release();
+    try std.testing.expectEqual(@as(u32, 22), second.route);
+    try runtime.callbackReply(id, 22, 0, "two");
+    try waitForOutput(runtime, 1);
+    const result = try next(runtime);
+    defer result.owner.release();
+    try std.testing.expectEqual(@as(u32, @intFromEnum(frames.Kind.result)), result.kind);
+    try std.testing.expectEqual(@as(u32, 2), callback_resumes.load(.seq_cst));
+    const start = try Clock.init();
+    while (callback_releases.load(.seq_cst) != 2 and start.monotonicNs() < 2 * std.time.ns_per_s) std.Thread.yield() catch {};
+    try std.testing.expectEqual(@as(u32, 2), callback_releases.load(.seq_cst));
+}
+
+test "deferred callback error and cancellation release state without resuming" {
+    inline for (.{ false, true }) |cancel| {
+        callback_releases.store(0, .seq_cst);
+        callback_resumes.store(0, .seq_cst);
+        {
+            const runtime = try Runtime.create(std.testing.allocator, 1, .{ .messages = 8, .bytes = 64, .tasks = 4, .wake = wake }, dispatchCallback, null);
+            defer runtime.destroy();
+            const id = try runtime.submit(9, .call, &.{}, 0);
+            try waitForOutput(runtime, 1);
+            const request = try next(runtime);
+            request.owner.release();
+            if (cancel) {
+                try runtime.cancel(id);
+                try std.testing.expectError(error.StaleHandle, runtime.callbackReply(id, 11, 0, "late"));
+            } else {
+                try runtime.callbackReply(id, 11, 1, "failed");
+                try waitForOutput(runtime, 1);
+                const failed = try next(runtime);
+                defer failed.owner.release();
+                try std.testing.expectEqual(@as(u32, @intFromEnum(frames.Kind.failure)), failed.kind);
+            }
+        }
+        try std.testing.expectEqual(@as(u32, 1), callback_releases.load(.seq_cst));
+        try std.testing.expectEqual(@as(u32, 0), callback_resumes.load(.seq_cst));
+    }
+}
+
+fn dispatchFullCallback(context: *Context, _: frames.Kind, _: u32, _: []const u8) !void {
+    try context.signal(99, "a");
+    try context.signal(99, "b");
+    const state = try std.testing.allocator.create(CallbackState);
+    state.* = .{};
+    context.deferCallback(11, "full", state, resumeCallback, releaseCallback) catch |err| {
+        // Failed transfer leaves ownership with this caller.
+        std.testing.allocator.destroy(state);
+        try std.testing.expectEqual(error.Full, err);
+        try std.testing.expect(!context.hasDeferredCallback());
+        return context.complete("recovered");
+    };
+    return error.ExpectedFull;
+}
+
+test "deferred callback emission failure rolls back state ownership" {
+    callback_releases.store(0, .seq_cst);
+    {
+        const runtime = try Runtime.create(std.testing.allocator, 1, .{ .messages = 1, .bytes = 64, .tasks = 1, .wake = wake }, dispatchFullCallback, null);
+        defer runtime.destroy();
+        _ = try runtime.submit(9, .call, &.{}, 0);
+        try waitForOutput(runtime, 3);
+        for (0..3) |index| {
+            const frame = try next(runtime);
+            defer frame.owner.release();
+            const expected = if (index == 2) frames.Kind.result else frames.Kind.signal;
+            try std.testing.expectEqual(@as(u32, @intFromEnum(expected)), frame.kind);
+        }
+    }
+    try std.testing.expectEqual(@as(u32, 0), callback_releases.load(.seq_cst));
+}
+
+test "callback replies after terminal failure do not resume or redispatch" {
+    callback_releases.store(0, .seq_cst);
+    callback_resumes.store(0, .seq_cst);
+    callback_dispatches.store(0, .seq_cst);
+    const runtime = try Runtime.create(std.testing.allocator, 1, .{ .messages = 8, .bytes = 64, .tasks = 4, .workers = 1, .wake = wake }, dispatchCallback, null);
+    defer runtime.destroy();
+    const id = try runtime.submit(9, .call, &.{}, 0);
+    try waitForOutput(runtime, 1);
+    const request = try next(runtime);
+    request.owner.release();
+    // Leave the terminal result unpolled, keeping the task ID in the table.
+    try runtime.callbackReply(id, 11, 1, "failed");
+    try runtime.callbackReply(id, 11, 0, "one");
+    _ = try runtime.submit(10, .call, &.{}, 0);
+    try waitForOutput(runtime, 2); // Single worker processed the duplicate before barrier.
+    try std.testing.expectEqual(@as(u32, 0), callback_resumes.load(.seq_cst));
+    try std.testing.expectEqual(@as(u32, 1), callback_dispatches.load(.seq_cst));
+    try std.testing.expectEqual(@as(u32, 1), callback_releases.load(.seq_cst));
+}
 
 fn create(options: @import("runtime.zig").Options) !*Runtime {
     var settings = options;

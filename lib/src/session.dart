@@ -722,6 +722,8 @@ final class NativeSession {
     int callbackId,
     Uint8List bytes,
   ) async {
+    // A prior callback in the same drained batch may have cancelled this call.
+    if (_closed || !_pending.containsKey(requestId)) return;
     var code = 0;
     Uint8List reply;
     try {
@@ -735,7 +737,16 @@ final class NativeSession {
       }
     } catch (error) {
       code = 1;
-      reply = Uint8List.fromList(utf8.encode(error.toString()));
+      String message;
+      try {
+        message = error.toString();
+      } catch (_) {
+        message = 'Dart callback failed';
+      }
+      // Avoid allocating an unbounded UTF-8 copy of a user-supplied error.
+      reply = message.length > maxBytes
+          ? Uint8List(0)
+          : Uint8List.fromList(utf8.encode(message));
       if (reply.length > maxBytes) reply = Uint8List(0);
     }
     while (!_closed && _pending.containsKey(requestId)) {

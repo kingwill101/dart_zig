@@ -6,6 +6,50 @@ const HandleTable = @import("runtime/handles.zig").HandleTable;
 const codec = @import("runtime/codec.zig");
 const CancellationToken = @import("runtime/cancellation.zig").CancellationToken;
 
+test "nested signed union optional arrays preserve their values across calls" {
+    const Mode = enum(i7) { cold = -57, warm = 37 };
+    const Status = enum(u13) { none = 0, high = 8191 };
+    const Choice = union(enum(i20)) {
+        nil = -500000,
+        nested: ?[2]?Mode = 500000,
+        direct: Status = -1,
+    };
+    const Wrap = struct { choice: ?[2]?Choice, array: [2][1]?Mode };
+    const input: Wrap = .{
+        .choice = .{ .{ .nested = .{ .cold, null } }, .{ .direct = .high } },
+        .array = .{ .{.warm}, .{null} },
+    };
+    var writer: codec.Writer = .{ .allocator = std.testing.allocator, .max_bytes = 64 };
+    defer writer.deinit();
+    try writer.encode(input);
+    try std.testing.expectEqualSlices(u8, &.{
+        1,    1,    0x20, 0xa1, 7,    0,    1, 1,    0xc7, 0, 1,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0x1f, 1, 0x25, 0,
+    }, writer.bytes.items);
+    var reader: codec.Reader = .{ .bytes = writer.bytes.items };
+    try std.testing.expectEqualDeep(input, try reader.decode(Wrap));
+    try reader.finish();
+}
+
+test "fixed arrays use bounded runtime loops and reconstruct sentinels" {
+    var writer: codec.Writer = .{ .allocator = std.testing.allocator, .max_bytes = 4096 };
+    defer writer.deinit();
+    const values = [_]u8{7} ** 4096;
+    try writer.encode(values);
+    var reader: codec.Reader = .{ .bytes = writer.bytes.items };
+    const decoded = try reader.decode(@TypeOf(values));
+    try reader.finish();
+    try std.testing.expectEqualSlices(u8, &values, &decoded);
+
+    var terminated: codec.Reader = .{ .bytes = &.{ 1, 2 } };
+    const with_sentinel = try terminated.decode([2:99]u8);
+    try terminated.finish();
+    try std.testing.expectEqual(@as(u8, 99), with_sentinel[2]);
+    var empty: codec.Reader = .{ .bytes = &.{} };
+    const empty_sentinel = try empty.decode([0:42]u8);
+    try std.testing.expectEqual(@as(u8, 42), empty_sentinel[0]);
+}
+
 test "mailbox enforces count and byte bounds and preserves FIFO through removal" {
     var queue = try mailbox.Mailbox.init(std.testing.allocator, 3, 5);
     defer queue.deinit();
@@ -96,6 +140,23 @@ test "codec rejects invalid booleans UTF-8 truncation and trailing bytes" {
     var invalid_utf8_writer: codec.Writer = .{ .allocator = std.testing.allocator, .max_bytes = 8 };
     defer invalid_utf8_writer.deinit();
     try std.testing.expectError(error.InvalidUtf8, invalid_utf8_writer.string(&.{0xff}));
+}
+
+test "codec round trips optional values and fixed arrays without lengths" {
+    var writer: codec.Writer = .{ .allocator = std.testing.allocator, .max_bytes = 32 };
+    defer writer.deinit();
+    try writer.encode(@as(?u16, 513));
+    try writer.encode([_]u8{ 4, 5, 6 });
+    var reader: codec.Reader = .{ .bytes = writer.bytes.items };
+    try std.testing.expectEqual(@as(?u16, 513), try reader.decode(?u16));
+    try std.testing.expectEqual([_]u8{ 4, 5, 6 }, try reader.decode([3]u8));
+    try reader.finish();
+
+    var absent = codec.Reader{ .bytes = &.{0} };
+    try std.testing.expectEqual(@as(?u16, null), try absent.decode(?u16));
+    try absent.finish();
+    var invalid = codec.Reader{ .bytes = &.{2} };
+    try std.testing.expectError(error.InvalidBoolean, invalid.decode(?u8));
 }
 
 test "cancellation checks local parent and deadline state" {

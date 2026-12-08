@@ -2,10 +2,12 @@
 
 This standalone project lets Zig ask Dart for asynchronous work. The callback
 makes another native call while the original task waits, even with one native
-worker. Zig route declarations generate the call API and codecs, including the
-codec reused for callback payloads. Registration and unregistration belong to
-the Dart session; `registerTypedCallback` handles the byte conversion and its
-registration is cleaned up on session close.
+worker. The typed handler takes `dz.Callback(i64, i64)` and returns
+`dz.Deferred(i64)`. Generation supplies the callback codecs, registration, and
+cleanup. Application code needs no callback ID or custom dispatcher.
+
+This generated callback API is unreleased; run this example against the local
+repository package.
 
 ## Run
 
@@ -21,15 +23,13 @@ Expected output: `Callback result: 42`.
 
 ## Follow the round trip
 
-1. `zig/src/protocol.zig` declares the `add` and `askDart` calls. Generation
-   creates `ProtocolApi` and their codecs.
-2. `bin/main.dart` opens a session with one worker and registers a typed Dart
-   callback. The callback invokes `api.add` with the received value twice.
-3. Dart calls `api.askDart` with the callback ID and `21`.
-4. `zig/src/application.zig` sends the value to that callback. When the Dart
-   result arrives, Zig completes the original call with `42`.
+1. `zig/src/handlers.zig` declares ordinary `add` and deferred `askDart` handlers.
+2. Dart calls `api.askDart(21, (value) async => await api.add(value, value))`.
+3. `callback.call(context, value)` enqueues the callback and releases the worker.
+4. The SDK handles the reply and completes the original call with `42`.
 
 The callback can make a native call while the original operation waits, even
-with one worker. The example disposes its callback registration and then
-closes the session. This project uses explicit routes in `protocol.zig` and a
-matching dispatcher in `application.zig`; regenerate after changing routes.
+with one worker, provided task capacity permits both pending operations.
+Generated registration is scoped to the call and removed on completion,
+failure, or cancellation. The example closes the session in `finally`.
+Regenerate after changing handler signatures.

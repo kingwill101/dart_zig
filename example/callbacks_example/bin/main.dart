@@ -4,18 +4,13 @@ Future<void> main() async {
   await initializeZig();
   final session = createSession(options: const SessionOptions(workers: 1));
   try {
-    final api = ProtocolApi(session);
-    final callback = session.registerTypedCallback<int, int>(
-      (value) => api.add((a: value, b: value)),
-      input: const AskDartResponseCodec(),
-      output: const AskDartResponseCodec(),
+    final api = ZigApi(session);
+    final result = await api.askDart(
+      21,
+      (value) async => await api.add(value, value),
     );
-    try {
-      final result = await api.askDart((callbackId: callback.id, value: 21));
-      print('Callback result: $result');
-    } finally {
-      callback.dispose();
-    }
+    if (result != 42) throw StateError('Callback returned $result');
+    print('Callback result: $result');
   } finally {
     await session.close();
   }

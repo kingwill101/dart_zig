@@ -58,6 +58,25 @@ pub const Writer = struct {
                 64 => try self.float(input),
                 else => @compileError("Unsupported protocol float width"),
             },
+            .@"enum" => |info| {
+                if (!info.is_exhaustive) @compileError("Nonexhaustive protocol enums are unsupported");
+                try self.int(wireIntType(info.tag_type), @intCast(@intFromEnum(input)));
+            },
+            .@"union" => |info| {
+                const Tag = info.tag_type orelse @compileError("Untagged protocol unions are unsupported");
+                const tag: Tag = std.meta.activeTag(input);
+                try self.encode(tag);
+                inline for (info.fields) |field| {
+                    if (tag == @field(Tag, field.name)) try self.encode(@field(input, field.name));
+                }
+            },
+            .optional => {
+                try self.boolean(input != null);
+                if (input) |value| try self.encode(value);
+            },
+            .array => {
+                for (input) |value| try self.encode(value);
+            },
             .@"struct" => |info| {
                 if (info.is_tuple) @compileError("Tuple protocol values are unsupported");
                 inline for (info.fields) |field| try self.encode(@field(input, field.name));
@@ -123,6 +142,32 @@ pub const Reader = struct {
                 64 => try self.float(),
                 else => @compileError("Unsupported protocol float width"),
             },
+            .@"enum" => |info| blk: {
+                if (!info.is_exhaustive) @compileError("Nonexhaustive protocol enums are unsupported");
+                const tag_value = try self.int(wireIntType(info.tag_type));
+                inline for (info.fields) |field| {
+                    if (tag_value == field.value) break :blk @field(T, field.name);
+                }
+                return error.InvalidTag;
+            },
+            .@"union" => |info| blk: {
+                const Tag = info.tag_type orelse @compileError("Untagged protocol unions are unsupported");
+                const tag = try self.decode(Tag);
+                inline for (info.fields) |field| {
+                    if (tag == @field(Tag, field.name)) break :blk @unionInit(T, field.name, try self.decode(field.type));
+                }
+                return error.InvalidTag;
+            },
+            .optional => |info| blk: {
+                if (!try self.boolean()) break :blk null;
+                break :blk try self.decode(info.child);
+            },
+            .array => |info| blk: {
+                var result: T = undefined;
+                for (&result) |*value| value.* = try self.decode(info.child);
+                if (comptime info.sentinel()) |sentinel| result[info.len] = sentinel;
+                break :blk result;
+            },
             .@"struct" => |info| blk: {
                 if (info.is_tuple) @compileError("Tuple protocol values are unsupported");
                 if (info.fields.len == 0) break :blk .{};
@@ -136,3 +181,39 @@ pub const Reader = struct {
         };
     }
 };
+
+test "enum and tagged union values use normalized explicit tags" {
+    const Color = enum(u2) { red = 0, blue = 2 };
+    const Choice = union(enum(u2)) { empty, number: u8, color: Color };
+    var writer: Writer = .{ .allocator = std.testing.allocator, .max_bytes = 64 };
+    defer writer.deinit();
+    try writer.encode(Color.blue);
+    try writer.encode(Choice{ .number = 9 });
+    try std.testing.expectEqual(@as(usize, 3), writer.bytes.items.len);
+    try std.testing.expectEqual(@as(u8, 2), writer.bytes.items[0]);
+    try std.testing.expectEqual(@as(u8, 1), writer.bytes.items[1]);
+    try std.testing.expectEqual(@as(u8, 9), writer.bytes.items[2]);
+    var reader: Reader = .{ .bytes = writer.bytes.items };
+    try std.testing.expectEqual(Color.blue, try reader.decode(Color));
+    try std.testing.expectEqual(@as(u8, 9), (try reader.decode(Choice)).number);
+    try reader.finish();
+    var unknown: Reader = .{ .bytes = &.{ 7, 3 } };
+    try std.testing.expectError(error.InvalidTag, unknown.decode(Choice));
+}
+
+/// Shared tag-width rule for runtime codecs and generated metadata.
+pub fn wireIntType(comptime T: type) type {
+    if (T == usize or T == isize) @compileError("Enum tags must use fixed-width integers");
+    const info = @typeInfo(T).int;
+    const bits = info.bits;
+    if (info.signedness == .signed) {
+        if (bits <= 8) return i8;
+        if (bits <= 16) return i16;
+        if (bits <= 32) return i32;
+    } else {
+        if (bits <= 8) return u8;
+        if (bits <= 16) return u16;
+        if (bits <= 32) return u32;
+    }
+    @compileError("Enum/union tag width over 32 bits is unsupported");
+}

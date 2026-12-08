@@ -25,7 +25,8 @@ Future<void> until(bool Function() predicate) async {
 Future<int> isolateCall() async {
   final session = createSession();
   try {
-    return await ZigApi(session).add(20, 22);
+    final api = ZigApi(session);
+    return await api.add(20, 22);
   } finally {
     await session.close();
   }
@@ -234,6 +235,32 @@ Future<void> checkBridge() async {
 Future<void> run() async {
   await checkLifecycle();
   await checkBridge();
+  final senderSession = createSession();
+  try {
+    final api = ZigApi(senderSession);
+    await api.captureSender();
+    final event = api.notice.stream.first;
+    check(
+      extra.test_sender_emit_thread(42),
+      'external native producer emitted',
+    );
+    final pack = await event;
+    try {
+      check(
+        pack.message == 42 && pack.attachment.copy().toString() == '[9, 8, 7]',
+        'external thread event delivery',
+      );
+    } finally {
+      pack.dispose();
+    }
+  } finally {
+    await senderSession.close();
+  }
+  check(
+    extra.test_sender_emit(1) == 2,
+    'sender detached before native runtime freed',
+  );
+  extra.test_sender_release();
   await runPortableChecks(checkNativeRetention: true);
   print('Native subsystem checks passed');
 }

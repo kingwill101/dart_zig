@@ -96,7 +96,7 @@ fn applicationDispatch(context: *dz.Context, kind: dz.frames.Kind, route: u32, b
 
 export fn dz_runtime_create(port: i64, count: usize, bytes: usize, tasks: u32, workers: usize) ?*dz.Runtime {
     const application = if (comptime @hasDecl(app, "Application")) app.Application.create() catch return null else null;
-    return dz.Runtime.create(allocator, port, .{ .messages = count, .bytes = bytes, .tasks = tasks, .workers = workers }, applicationDispatch, application) catch {
+    return dz.Runtime.create(allocator, port, .{ .messages = count, .bytes = bytes, .tasks = tasks, .workers = workers, .object_capacity = dz.objects.capacity(app) }, applicationDispatch, application) catch {
         if (comptime @hasDecl(app, "Application")) application.destroy();
         return null;
     };

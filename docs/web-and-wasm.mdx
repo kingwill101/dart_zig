@@ -69,6 +69,26 @@ dart run dart_zig:dart_zig generate
 flutter run -d chrome
 ```
 
+## Custom host producers
+
+**Unreleased:** retained Zig event senders work on Web without introducing
+native threads. If a custom host calls a Wasm export that emits events outside
+the normal generated session API, call `WebTransport.notifyWork()` afterward:
+
+```dart
+import 'package:dart_zig/web.dart' show WebTransport;
+
+final transport = session.transport as WebTransport;
+// Invoke your custom export using transport.api's Wasm instance.
+transport.notifyWork();
+```
+
+This schedules the existing pump and drains output even when the session was
+idle. Ordinary calls, signals, callback replies, and stream credits already
+schedule work; they need no additional notification. After transport destruction,
+`notifyWork()` is a no-op. A sender belongs to its original Wasm instance and
+session; reloading a module does not retarget existing senders.
+
 ## Execution and data limits
 
 Web scheduling differs from native workers: Zig work runs cooperatively on the

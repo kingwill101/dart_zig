@@ -2,6 +2,7 @@ const std = @import("std");
 const codec = @import("codec.zig");
 const route_id = @import("route_id.zig");
 const protocol = @import("protocol.zig");
+const SenderGate = @import("sender.zig").Gate;
 
 /// Binds each event's name to a typed descriptor, preserving explicit route IDs.
 /// Descriptors contain only comptime metadata; they own no runtime resources.
@@ -56,14 +57,64 @@ fn DefinedEvents(comptime declarations: anytype) type {
 
 /// Shared typed-event wire encoding for native and Web contexts.
 pub fn emitTyped(context: anytype, route: u32, message: anytype, binary: []const u8) !void {
-    var metadata: codec.Writer = .{ .allocator = std.heap.page_allocator, .max_bytes = context.runtime.output.max_bytes };
-    defer metadata.deinit();
-    try metadata.encode(message);
     var envelope: codec.Writer = .{ .allocator = std.heap.page_allocator, .max_bytes = context.runtime.output.max_bytes };
     defer envelope.deinit();
+    try encodeEvent(&envelope, message, binary);
+    try context.signal(route, envelope.bytes.items);
+}
+
+fn encodeEvent(envelope: *codec.Writer, message: anytype, binary: []const u8) !void {
+    var metadata: codec.Writer = .{ .allocator = envelope.allocator, .max_bytes = envelope.max_bytes };
+    defer metadata.deinit();
+    try metadata.encode(message);
     try envelope.blob(metadata.bytes.items);
     try envelope.blob(binary);
-    try context.signal(route, envelope.bytes.items);
+}
+
+/// A session-scoped owned event sender, independent of its originating task.
+/// Move by convention; use retain() rather than copying an owning value.
+/// Each owner must deinit(). Do not race deinit with use of that same owner.
+/// The runtime allocator must remain valid through the last owner release and
+/// support concurrent producer allocations. Native code must remain loaded.
+pub fn Sender(comptime Message: type) type {
+    return struct {
+        const Self = @This();
+        gate: ?*SenderGate,
+        route: u32,
+
+        /// Runtime integration; acquires one independently releasable gate reference.
+        pub fn init(gate: *SenderGate, route: u32) Self {
+            gate.retain();
+            return .{ .gate = gate, .route = route };
+        }
+
+        /// Creates another owner. A retained sender does not keep the runtime alive.
+        pub fn retain(self: *const Self) !Self {
+            return init(self.gate orelse return error.Closed, self.route);
+        }
+
+        /// Releases this owner; repeated calls on this same value are harmless.
+        pub fn deinit(self: *Self) void {
+            const gate = self.gate orelse return;
+            self.gate = null;
+            gate.release();
+        }
+
+        pub fn emit(self: *const Self, message: Message) !void {
+            return self.emitWithAttachment(message, &.{});
+        }
+
+        /// Copies metadata and attachment synchronously. Success means admission,
+        /// not delivery; Full never waits for queue capacity.
+        pub fn emitWithAttachment(self: *const Self, message: Message, binary: []const u8) !void {
+            const gate = self.gate orelse return error.Closed;
+            try gate.checkOpen();
+            var envelope: codec.Writer = .{ .allocator = gate.allocator, .max_bytes = gate.max_bytes };
+            defer envelope.deinit();
+            try encodeEvent(&envelope, message, binary);
+            try gate.send(self.route, envelope.bytes.items);
+        }
+    };
 }
 
 /// Derives a stable route ID from an enum literal such as `.updates`.

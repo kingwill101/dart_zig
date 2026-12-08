@@ -38,6 +38,11 @@ extension TypedSessionCallbacks on NativeSession {
       final value = input.decode(bytes);
       return output.encode(await callback(value));
     });
-    return CallbackRegistration._(this, id);
+    try {
+      return CallbackRegistration._(this, id);
+    } catch (_) {
+      unregisterCallback(id);
+      rethrow;
+    }
   }
 }

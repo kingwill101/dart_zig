@@ -2,6 +2,7 @@ const std = @import("std");
 const application = @import("handlers");
 const dz = @import("dart_zig");
 const type_dump = @import("type_dump.zig");
+const callbacks = dz.callbacks;
 
 /// Emits the public handler signatures as Dart endpoint metadata.
 pub fn write(writer: anytype) !void {
@@ -12,6 +13,16 @@ pub fn write(writer: anytype) !void {
         for (declarations) |decl| {
             const info = @typeInfo(@TypeOf(@field(application, decl.name)));
             if (info == .@"fn") budget += @intCast(1024 * (1 + info.@"fn".params.len));
+        }
+        for (@typeInfo(dz.objects.definitions(application)).@"struct".fields) |field| {
+            const T = @field(application.objects, field.name);
+            budget += 4096;
+            if (@TypeOf(T) == type and @typeInfo(T) == .@"struct") {
+                for (@typeInfo(T).@"struct".decls) |decl| {
+                    const info = @typeInfo(@TypeOf(@field(T, decl.name)));
+                    if (info == .@"fn") budget += @intCast(2048 * (1 + info.@"fn".params.len));
+                }
+            }
         }
         break :blk budget;
     });
@@ -40,12 +51,12 @@ pub fn write(writer: anytype) !void {
                     if (index != 0) try writer.writeAll(",");
                     const name = "arg" ++ field.name;
                     try writer.print("{{\"name\":{f},\"type\":", .{std.json.fmt(name, .{})});
-                    try type_dump.writeAt(writer, field.type, decl.name ++ ".request." ++ name);
+                    try writeInput(writer, field.type, decl.name ++ ".request." ++ name);
                     try writer.writeAll("}");
                 }
                 try writer.writeAll("]}");
             } else if (comptime dz.handlers.hasRequest(Handler)) {
-                try type_dump.writeAt(writer, dz.handlers.requestType(Handler), decl.name ++ ".request");
+                try writeInput(writer, dz.handlers.requestType(Handler), decl.name ++ ".request");
             } else {
                 try writer.writeAll("{\"kind\":\"empty\"}");
             }
@@ -53,6 +64,22 @@ pub fn write(writer: anytype) !void {
             try writer.writeAll(if (dz.handlers.hasRequest(Handler)) "true" else "false");
             try writer.writeAll(",\"positionalArgs\":");
             try writer.writeAll(if (dz.handlers.requestCount(Handler) > 1) "true" else "false");
+            try writer.writeAll(",\"callbacks\":[");
+            var first_callback = true;
+            const start = comptime @intFromBool(dz.handlers.hasContext(Handler));
+            inline for (@typeInfo(Handler).@"fn".params[start..], 0..) |param, index| {
+                const T = param.type.?;
+                if (comptime callbacks.isCallback(T)) {
+                    if (!first_callback) try writer.writeAll(",");
+                    first_callback = false;
+                    try writer.print("{{\"index\":{d},\"input\":", .{index});
+                    try type_dump.writeAt(writer, T.Input, decl.name ++ ".callback.input");
+                    try writer.writeAll(",\"output\":");
+                    try type_dump.writeAt(writer, T.Output, decl.name ++ ".callback.output");
+                    try writer.writeAll("}");
+                }
+            }
+            try writer.writeAll("]");
             try writer.writeAll(",\"response\":");
             if (comptime streaming) {
                 try type_dump.writeAt(writer, dz.handlers.responseType(Handler).Item, decl.name ++ ".item");
@@ -77,5 +104,65 @@ pub fn write(writer: anytype) !void {
             try writer.writeAll("}");
         }
     }
+    try writer.writeAll("],\"objects\":[");
+    comptime dz.objects.validate(application, dz.Context);
+    inline for (@typeInfo(dz.objects.definitions(application)).@"struct".fields, 0..) |field, index| {
+        if (index != 0) try writer.writeAll(",");
+        const T = @field(application.objects, field.name);
+        try writer.print("{{\"name\":{f},\"create\":{{\"id\":{d},", .{
+            std.json.fmt(field.name, .{}), dz.objects.route(field.name, "init"),
+        });
+        try writeObjectInput(writer, @TypeOf(T.init), T, true);
+        try writer.print("}},\"closeId\":{d},\"methods\":[", .{dz.objects.route(field.name, "close")});
+        var first_method = true;
+        inline for (@typeInfo(T).@"struct".decls) |decl| {
+            if (comptime std.mem.eql(u8, decl.name, "init") or std.mem.eql(u8, decl.name, "deinit")) continue;
+            const function = @field(T, decl.name);
+            if (comptime @typeInfo(@TypeOf(function)) != .@"fn") continue;
+            if (!first_method) try writer.writeAll(",");
+            first_method = false;
+            try writer.print("{{\"name\":{f},\"id\":{d},", .{
+                std.json.fmt(decl.name, .{}), dz.objects.route(field.name, decl.name),
+            });
+            try writeObjectInput(writer, @TypeOf(function), T, false);
+            try writer.writeAll(",\"response\":");
+            try type_dump.writeAt(writer, dz.objects.responseType(@TypeOf(function)), field.name ++ "." ++ decl.name ++ ".response");
+            try writer.writeAll("}");
+        }
+        try writer.writeAll("]}");
+    }
     try writer.writeAll("]}\n");
+}
+
+fn writeObjectInput(writer: anytype, comptime F: type, comptime T: type, comptime constructor: bool) !void {
+    const start = comptime dz.objects.inputStart(F, dz.Context, constructor);
+    const params = @typeInfo(F).@"fn".params[start..];
+    try writer.writeAll("\"request\":");
+    if (comptime params.len > 1) {
+        try writer.writeAll("{\"kind\":\"struct\",\"fields\":[");
+        inline for (params, 0..) |param, index| {
+            if (index != 0) try writer.writeAll(",");
+            const name = std.fmt.comptimePrint("arg{d}", .{index});
+            try writer.print("{{\"name\":{f},\"type\":", .{std.json.fmt(name, .{})});
+            try type_dump.writeAt(writer, param.type.?, @typeName(T) ++ "." ++ name);
+            try writer.writeAll("}");
+        }
+        try writer.writeAll("]}");
+    } else if (comptime params.len == 1) {
+        try type_dump.writeAt(writer, params[0].type.?, @typeName(T) ++ ".request");
+    } else {
+        try writer.writeAll("{\"kind\":\"empty\"}");
+    }
+    try writer.writeAll(",\"hasRequest\":");
+    try writer.writeAll(if (params.len != 0) "true" else "false");
+    try writer.writeAll(",\"positionalArgs\":");
+    try writer.writeAll(if (params.len > 1) "true" else "false");
+}
+
+fn writeInput(writer: anytype, comptime T: type, comptime path: []const u8) !void {
+    if (comptime callbacks.isCallback(T)) {
+        try type_dump.writeAt(writer, u32, path);
+    } else {
+        try type_dump.writeAt(writer, T, path);
+    }
 }

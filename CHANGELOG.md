@@ -1,3 +1,29 @@
+## Unreleased
+
+- Generate reusable Dart enums and sealed tagged-union variants from named Zig
+  types, preserving signed/sparse numeric tags and rejecting unknown tags and
+  declaration collisions. Support composition with records, optionals and arrays.
+- Generate session-owned native-object factories, methods, and idempotent
+  `close()` from an `objects` table. Bound object capacity independently of
+  calls, serialize methods with leases, and destroy remaining objects at
+  session shutdown on native and Wasm.
+- Reject pointer-sized `usize`/`isize` in generated message schemas, including
+  ordinary handlers, to prevent host/Wasm wire-width mismatches.
+- Add owned `context.sender(event)` / `dz.EventSender(Message)` handles for
+  producers that outlive a handler, with explicit retain/release, bounded
+  admission, and safe detachment on session shutdown. Web hosts can notify the
+  existing pump after custom exports through `WebTransport.notifyWork()`.
+- Generate operation-scoped Dart callback parameters for typed Zig handlers.
+  `dz.Callback(Input, Output)` and `dz.Deferred(Result)` support forwarding,
+  typed continuations, and chaining without application-written dispatch.
+- Release deferred state on success, failure, cancellation, and shutdown; reject
+  borrowed pointers/slices in continuation state.
+- Guard callback registration rollback, cancelled-batch delivery, and errors
+  whose descriptions throw.
+- Generate optional message values and fixed-size arrays with checked nullable
+  presence tags and exact-length Dart encoding; nested optionals and empty-value
+  optionals remain unsupported.
+
 ## 0.1.0-alpha.3
 
 - Refresh the README quick start with positional handlers and clarify Zig version

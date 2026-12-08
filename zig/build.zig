@@ -32,7 +32,9 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const tests = b.addTest(.{ .root_module = test_module });
+    // Zig 0.15/0.16's standalone Debug backend can miscompile nested optional
+    // union values passed by value. LLVM matches the working native-asset path.
+    const tests = b.addTest(.{ .root_module = test_module, .use_llvm = true });
     const test_step = b.step("test", "Run Zig runtime tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
 }
