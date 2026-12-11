@@ -262,6 +262,33 @@ pub fn ping() void {}
       expect(generated, contains('.streamEndpoint<Uint8List, int>'));
     });
 
+    test('generates session-bound codecs for object references', () async {
+      final project = await projectFor('''
+const dz = @import("dart_zig");
+const Counter = struct {
+    value: i32,
+    pub fn init(_: *dz.Context, initial: i32) !@This() { return .{ .value = initial }; }
+    pub fn read(self: *const @This()) i32 { return self.value; }
+};
+pub const objects = .{ .Counter = Counter };
+pub const dart_zig_options = .{ .object_capacity = 4 };
+pub fn counterValue(context: *dz.Context, counter: dz.ObjectRef(Counter)) !i32 {
+    var acquired = try counter.acquire(context);
+    defer acquired.release();
+    return acquired.value().value;
+}
+pub fn echoCounterRef(counter: dz.ObjectRef(Counter)) dz.ObjectRef(Counter) { return counter; }
+''');
+      await generate(project);
+      final generated =
+          await File('${project.path}/lib/src/generated/api.g.dart')
+              .readAsString();
+      expect(generated, contains('Counter request'));
+      expect(generated, contains('_bindObject\$(_session\$, reader, Counter._)'));
+      expect(generated, contains('writer.u32(value._identity\$.\$1)'));
+      expect(generated, contains('EchoCounterRefResponseCodec(this._session\$)'));
+    });
+
     test('generates dynamic slices with count-prefixed elements', () async {
       final project = await projectFor('''
 pub const Request = struct { values: []const u16, labels: []const []const u8 };

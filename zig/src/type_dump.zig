@@ -4,11 +4,22 @@ const callbacks = @import("dart_zig").callbacks;
 
 /// Describes wire types for the Dart endpoint generator.
 pub fn write(writer: anytype, comptime T: type) !void {
-    return writeAt(writer, T, @typeName(T));
+    return writeAt(writer, T, @typeName(T), .{});
 }
 
 /// Includes the declaration and nested field path in unsupported-type errors.
-pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !void {
+pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8, comptime objects: anytype) !void {
+    inline for (@typeInfo(@TypeOf(objects)).@"struct".fields) |field| {
+        const ObjT = @field(objects, field.name);
+        if (T == ObjT)
+            @compileError("Bare object type at " ++ path ++ " is unsupported; use dz.ObjectRef(" ++ @typeName(T) ++ ")");
+        if (comptime isObjectRef(T)) {
+            if (T.ObjectType == ObjT) {
+                try writer.print("{{\"kind\":\"object\",\"name\":{f}}}", .{std.json.fmt(field.name, .{})});
+                return;
+            }
+        }
+    }
     if (T == usize or T == isize)
         @compileError("Wire types must use fixed-width integers, not usize/isize: " ++ path);
     if (comptime callbacks.isCallback(T)) @compileError("Callback at " ++ path ++ " must be a top-level handler parameter");
@@ -20,12 +31,12 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
     switch (@typeInfo(T)) {
         .optional => |info| {
             try writer.writeAll("{\"kind\":\"optional\",\"type\":");
-            try writeAt(writer, info.child, path ++ ".optional");
+            try writeAt(writer, info.child, path ++ ".optional", objects);
             try writer.writeAll("}");
         },
         .array => |info| {
             try writer.print("{{\"kind\":\"array\",\"length\":{d},\"type\":", .{info.len});
-            try writeAt(writer, info.child, path ++ "[]");
+            try writeAt(writer, info.child, path ++ "[]", objects);
             try writer.writeAll("}");
         },
         .pointer => |info| {
@@ -36,7 +47,7 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
             if (@sizeOf(info.child) == 0)
                 @compileError("Slice of empty values at " ++ path ++ " is unsupported");
             try writer.writeAll("{\"kind\":\"slice\",\"type\":");
-            try writeAt(writer, info.child, path ++ "[]");
+            try writeAt(writer, info.child, path ++ "[]", objects);
             try writer.writeAll("}");
         },
         .int => |info| {
@@ -92,7 +103,7 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
                 try writer.print("{{\"name\":{f},\"value\":{d},\"type\":", .{
                     std.json.fmt(field.name, .{}), @intFromEnum(@field(Tag, field.name)),
                 });
-                try writeAt(writer, field.type, path ++ "." ++ field.name);
+                try writeAt(writer, field.type, path ++ "." ++ field.name, objects);
                 try writer.writeAll("}");
             }
             try writer.writeAll("]}");
@@ -103,7 +114,7 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
             inline for (info.fields, 0..) |field, index| {
                 if (index != 0) try writer.writeAll(",");
                 try writer.print("{{\"name\":{f},\"type\":", .{std.json.fmt(field.name, .{})});
-                try writeAt(writer, field.type, path ++ "." ++ field.name);
+                try writeAt(writer, field.type, path ++ "." ++ field.name, objects);
                 try writer.writeAll("}");
             }
             try writer.writeAll("]}");
@@ -143,4 +154,11 @@ fn wireTagBits(comptime T: type, comptime path: []const u8) u16 {
         @compileError("Nonexhaustive union tag at " ++ path ++ " is unsupported");
     const Raw = if (@typeInfo(T) == .@"enum") @typeInfo(T).@"enum".tag_type else T;
     return @bitSizeOf(@import("dart_zig").codec.wireIntType(Raw));
+}
+
+fn isObjectRef(comptime T: type) bool {
+    return switch (@typeInfo(T)) {
+        .@"struct", .@"union", .@"enum" => @hasDecl(T, "dart_zig_object_ref") and @hasDecl(T, "ObjectType"),
+        else => false,
+    };
 }

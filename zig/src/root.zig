@@ -14,6 +14,7 @@ pub const signal = protocol.signal;
 pub const state = protocol.state;
 pub const handlers = @import("runtime/handlers.zig");
 pub const objects = @import("runtime/objects.zig");
+pub const ObjectRef = @import("runtime/objects.zig").Ref;
 pub const callbacks = @import("runtime/callbacks.zig");
 pub const Callback = callbacks.Callback;
 pub const Deferred = callbacks.Deferred;

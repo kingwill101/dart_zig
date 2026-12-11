@@ -34,6 +34,74 @@ fn unlockRuntime(context: *HandlerContext) void {
     if (!is_web) context.runtime.mutex.unlock();
 }
 
+fn tableFieldType() type {
+    inline for (@typeInfo(Registry).@"struct".fields) |field| {
+        if (std.mem.eql(u8, field.name, "table")) return field.type;
+    }
+    unreachable;
+}
+
+const ObjectLease = tableFieldType().Lease;
+
+/// A leased native object acquired from an [Ref]. Release exactly once.
+pub fn Acquired(comptime T: type) type {
+    return struct {
+        lease: ObjectLease,
+
+        const Self = @This();
+
+        /// The object value; valid until [release].
+        pub fn value(self: *const Self) *T {
+            const entry = self.lease.value.*;
+            return @ptrCast(@alignCast(entry.data));
+        }
+
+        /// Locks the entry mutex, serializing with method dispatch.
+        pub fn lock(self: *const Self) void {
+            self.lease.value.*.mutex.lock();
+        }
+
+        /// Unlocks a previous [lock].
+        pub fn unlock(self: *const Self) void {
+            self.lease.value.*.mutex.unlock();
+        }
+
+        /// Releases the lease exactly once.
+        pub fn release(self: *Self) void {
+            self.lease.release();
+        }
+    };
+}
+
+/// A pass-by-value handle to a native object, usable as a message field,
+/// handler parameter, or result. Carries no ownership: [acquire] leases the
+/// object for the duration of one use and fails with `error.Closed` once
+/// the object is removed or the identity belongs to another runtime.
+pub fn Ref(comptime T: type) type {
+    return struct {
+        pub const dart_zig_object_ref = true;
+        pub const ObjectType = T;
+
+        identity: Identity,
+
+        const Self = @This();
+
+        /// Leases the object in the context's runtime.
+        pub fn acquire(self: Self, context: anytype) !Acquired(T) {
+            const store = context.runtime.objects orelse return error.ObjectsDisabled;
+            const lease = store.acquire(self.identity, registry.typeTag(T)) catch return error.Closed;
+            return .{ .lease = lease };
+        }
+
+        /// Reports whether the identity currently leases successfully.
+        pub fn valid(self: Self, context: anytype) bool {
+            var acquired = self.acquire(context) catch return false;
+            acquired.release();
+            return true;
+        }
+    };
+}
+
 pub fn definitions(comptime Api: type) type {
     if (!@hasDecl(Api, "objects")) return @TypeOf(.{});
     const T = @TypeOf(Api.objects);

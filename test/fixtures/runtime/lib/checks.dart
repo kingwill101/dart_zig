@@ -690,6 +690,30 @@ Future<void> runObjectChecks() async {
     );
     await drainedCounter.close();
 
+    final refCounter = await api.createCounter(11);
+    check(
+      await api.counterValue(refCounter) == 11,
+      'object ref parameter leases the object',
+    );
+    final echoedRef = await api.echoCounterRef(refCounter);
+    check(
+      await api.counterValue(echoedRef) == 11,
+      'returned object ref binds to the same object',
+    );
+    check(
+      await api.holderValue((counter: refCounter)) == 11,
+      'object ref inside a message struct',
+    );
+    final foreignSession = createSession();
+    try {
+      final foreignApi = ZigApi(foreignSession);
+      await expectFailure(foreignApi.counterValue(refCounter));
+    } finally {
+      await foreignSession.close();
+    }
+    await refCounter.close();
+    await expectFailure(api.counterValue(refCounter));
+
     // Discarding the creation result does not cancel it. Observe completion via
     // a chained future without retaining the wrapper, then verify the bound.
     await api.createCounter(1).then<void>((_) {});

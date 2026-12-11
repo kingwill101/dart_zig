@@ -160,6 +160,26 @@ pub fn echoOptionalStates(value: OptionalStates) OptionalStates {
     return value;
 }
 
+pub fn counterValue(context: *dz.Context, counter: dz.ObjectRef(NativeCounter)) !i32 {
+    var acquired = try counter.acquire(context);
+    defer acquired.release();
+    acquired.lock();
+    defer acquired.unlock();
+    try context.check();
+    return acquired.value().value;
+}
+
+pub fn echoCounterRef(counter: dz.ObjectRef(NativeCounter)) dz.ObjectRef(NativeCounter) {
+    return counter;
+}
+
+pub const CounterHolder = struct { counter: dz.ObjectRef(NativeCounter) };
+pub fn holderValue(context: *dz.Context, holder: CounterHolder) !i32 {
+    var acquired = try holder.counter.acquire(context);
+    defer acquired.release();
+    return acquired.value().value;
+}
+
 pub fn transform(context: *dz.Context, value: i32, callback: dz.Callback(i32, i32)) !dz.Deferred(i32) {
     return callback.call(context, value);
 }

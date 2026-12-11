@@ -85,6 +85,12 @@ pub const Writer = struct {
                 for (input) |value| try self.encode(value);
             },
             .@"struct" => |info| {
+                if (comptime @hasDecl(T, "dart_zig_object_ref")) {
+                    try self.int(u32, input.identity.owner);
+                    try self.int(u32, input.identity.index);
+                    try self.int(u32, input.identity.generation);
+                    return;
+                }
                 if (info.is_tuple) @compileError("Tuple protocol values are unsupported");
                 inline for (info.fields) |field| try self.encode(@field(input, field.name));
             },
@@ -194,6 +200,13 @@ pub const Reader = struct {
                 break :blk slice;
             },
             .@"struct" => |info| blk: {
+                if (comptime @hasDecl(T, "dart_zig_object_ref")) {
+                    break :blk .{ .identity = .{
+                        .owner = try self.int(u32),
+                        .index = try self.int(u32),
+                        .generation = try self.int(u32),
+                    } };
+                }
                 if (info.is_tuple) @compileError("Tuple protocol values are unsupported");
                 if (info.fields.len == 0) break :blk .{};
                 var result: T = undefined;

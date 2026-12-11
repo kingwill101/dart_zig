@@ -27,6 +27,7 @@ pub fn write(writer: anytype) !void {
         break :blk budget;
     });
     comptime dz.handlers.validateExclusions(application);
+    const object_table = if (@hasDecl(application, "objects")) application.objects else .{};
     try writer.writeAll("{\"routes\":[");
     var first = true;
     inline for (declarations) |decl| {
@@ -51,12 +52,12 @@ pub fn write(writer: anytype) !void {
                     if (index != 0) try writer.writeAll(",");
                     const name = "arg" ++ field.name;
                     try writer.print("{{\"name\":{f},\"type\":", .{std.json.fmt(name, .{})});
-                    try writeInput(writer, field.type, decl.name ++ ".request." ++ name);
+                    try writeInput(writer, field.type, decl.name ++ ".request." ++ name, object_table);
                     try writer.writeAll("}");
                 }
                 try writer.writeAll("]}");
             } else if (comptime dz.handlers.hasRequest(Handler)) {
-                try writeInput(writer, dz.handlers.requestType(Handler), decl.name ++ ".request");
+                try writeInput(writer, dz.handlers.requestType(Handler), decl.name ++ ".request", object_table);
             } else {
                 try writer.writeAll("{\"kind\":\"empty\"}");
             }
@@ -73,18 +74,18 @@ pub fn write(writer: anytype) !void {
                     if (!first_callback) try writer.writeAll(",");
                     first_callback = false;
                     try writer.print("{{\"index\":{d},\"input\":", .{index});
-                    try type_dump.writeAt(writer, T.Input, decl.name ++ ".callback.input");
+                    try type_dump.writeAt(writer, T.Input, decl.name ++ ".callback.input", object_table);
                     try writer.writeAll(",\"output\":");
-                    try type_dump.writeAt(writer, T.Output, decl.name ++ ".callback.output");
+                    try type_dump.writeAt(writer, T.Output, decl.name ++ ".callback.output", object_table);
                     try writer.writeAll("}");
                 }
             }
             try writer.writeAll("]");
             try writer.writeAll(",\"response\":");
             if (comptime streaming) {
-                try type_dump.writeAt(writer, dz.handlers.responseType(Handler).Item, decl.name ++ ".item");
+                try type_dump.writeAt(writer, dz.handlers.responseType(Handler).Item, decl.name ++ ".item", object_table);
             } else {
-                try type_dump.writeAt(writer, dz.handlers.responseType(Handler), decl.name ++ ".response");
+                try type_dump.writeAt(writer, dz.handlers.responseType(Handler), decl.name ++ ".response", object_table);
             }
             try writer.writeAll("}");
         }
@@ -100,7 +101,7 @@ pub fn write(writer: anytype) !void {
             try writer.print("{{\"name\":{f},\"id\":{d},\"kind\":{f},\"message\":", .{
                 std.json.fmt(field.name, .{}), dz.events.nameId(events, field.name), std.json.fmt(@tagName(kind), .{}),
             });
-            try type_dump.writeAt(writer, route.message, field.name ++ ".message");
+            try type_dump.writeAt(writer, route.message, field.name ++ ".message", object_table);
             try writer.writeAll("}");
         }
     }
@@ -112,7 +113,7 @@ pub fn write(writer: anytype) !void {
         try writer.print("{{\"name\":{f},\"create\":{{\"id\":{d},", .{
             std.json.fmt(field.name, .{}), dz.objects.route(field.name, "init"),
         });
-        try writeObjectInput(writer, @TypeOf(T.init), T, true);
+        try writeObjectInput(writer, @TypeOf(T.init), T, true, object_table);
         try writer.print("}},\"closeId\":{d},\"methods\":[", .{dz.objects.route(field.name, "close")});
         var first_method = true;
         inline for (@typeInfo(T).@"struct".decls) |decl| {
@@ -137,7 +138,7 @@ pub fn write(writer: anytype) !void {
             try writer.print("{{\"name\":{f},\"id\":{d},\"kind\":{f},", .{
                 std.json.fmt(decl.name, .{}), dz.objects.route(field.name, decl.name), std.json.fmt(if (streaming) "stream" else "call", .{}),
             });
-            try writeObjectInput(writer, @TypeOf(function), T, false);
+            try writeObjectInput(writer, @TypeOf(function), T, false, object_table);
             try writer.writeAll(",\"callbacks\":[");
             var first_callback = true;
             const start = comptime dz.objects.inputStart(@TypeOf(function), dz.Context, false);
@@ -147,17 +148,17 @@ pub fn write(writer: anytype) !void {
                     if (!first_callback) try writer.writeAll(",");
                     first_callback = false;
                     try writer.print("{{\"index\":{d},\"input\":", .{param_index});
-                    try type_dump.writeAt(writer, PT.Input, field.name ++ "." ++ decl.name ++ ".callback.input");
+                    try type_dump.writeAt(writer, PT.Input, field.name ++ "." ++ decl.name ++ ".callback.input", object_table);
                     try writer.writeAll(",\"output\":");
-                    try type_dump.writeAt(writer, PT.Output, field.name ++ "." ++ decl.name ++ ".callback.output");
+                    try type_dump.writeAt(writer, PT.Output, field.name ++ "." ++ decl.name ++ ".callback.output", object_table);
                     try writer.writeAll("}");
                 }
             }
             try writer.writeAll("],\"response\":");
             if (comptime streaming) {
-                try type_dump.writeAt(writer, callbacks.resultType(@typeInfo(@TypeOf(function)).@"fn".return_type.?).Item, field.name ++ "." ++ decl.name ++ ".item");
+                try type_dump.writeAt(writer, callbacks.resultType(@typeInfo(@TypeOf(function)).@"fn".return_type.?).Item, field.name ++ "." ++ decl.name ++ ".item", object_table);
             } else {
-                try type_dump.writeAt(writer, callbacks.resultType(@typeInfo(@TypeOf(function)).@"fn".return_type.?), field.name ++ "." ++ decl.name ++ ".response");
+                try type_dump.writeAt(writer, callbacks.resultType(@typeInfo(@TypeOf(function)).@"fn".return_type.?), field.name ++ "." ++ decl.name ++ ".response", object_table);
             }
             try writer.writeAll("}");
         }
@@ -166,7 +167,7 @@ pub fn write(writer: anytype) !void {
     try writer.writeAll("]}\n");
 }
 
-fn writeObjectInput(writer: anytype, comptime F: type, comptime T: type, comptime constructor: bool) !void {
+fn writeObjectInput(writer: anytype, comptime F: type, comptime T: type, comptime constructor: bool, comptime objects: anytype) !void {
     const start = comptime dz.objects.inputStart(F, dz.Context, constructor);
     const params = @typeInfo(F).@"fn".params[start..];
     try writer.writeAll("\"request\":");
@@ -176,12 +177,12 @@ fn writeObjectInput(writer: anytype, comptime F: type, comptime T: type, comptim
             if (index != 0) try writer.writeAll(",");
             const name = std.fmt.comptimePrint("arg{d}", .{index});
             try writer.print("{{\"name\":{f},\"type\":", .{std.json.fmt(name, .{})});
-            try writeInput(writer, param.type.?, @typeName(T) ++ "." ++ name);
+            try writeInput(writer, param.type.?, @typeName(T) ++ "." ++ name, objects);
             try writer.writeAll("}");
         }
         try writer.writeAll("]}");
     } else if (comptime params.len == 1) {
-        try writeInput(writer, params[0].type.?, @typeName(T) ++ ".request");
+        try writeInput(writer, params[0].type.?, @typeName(T) ++ ".request", objects);
     } else {
         try writer.writeAll("{\"kind\":\"empty\"}");
     }
@@ -191,10 +192,10 @@ fn writeObjectInput(writer: anytype, comptime F: type, comptime T: type, comptim
     try writer.writeAll(if (params.len > 1) "true" else "false");
 }
 
-fn writeInput(writer: anytype, comptime T: type, comptime path: []const u8) !void {
+fn writeInput(writer: anytype, comptime T: type, comptime path: []const u8, comptime objects: anytype) !void {
     if (comptime callbacks.isCallback(T)) {
-        try type_dump.writeAt(writer, u32, path);
+        try type_dump.writeAt(writer, u32, path, objects);
     } else {
-        try type_dump.writeAt(writer, T, path);
+        try type_dump.writeAt(writer, T, path, objects);
     }
 }

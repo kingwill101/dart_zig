@@ -279,8 +279,10 @@ String _render(
   );
   final hasCallbacks = callbackRoutes.isNotEmpty || hasObjectCallbacks;
   final declarations = <String, Map<String, Object?>>{};
+  var needsObjectBinding = false;
   void collect(Map<String, Object?> schema) {
     final kind = schema['kind'];
+    if (kind == 'object') needsObjectBinding = true;
     if (kind == 'enum' || kind == 'union') {
       final identity = schema['identity'] as String?;
       final name = schema['name'] as String?;
@@ -435,10 +437,10 @@ String _render(
         final input = _type(route['request'] as Map<String, Object?>);
         final output = _type(route['response'] as Map<String, Object?>);
         final endpoint = kind == 'call' ? 'callEndpoint' : 'streamEndpoint';
-        return '_$name = session.$endpoint<$input, $output>(route: ${route['id']}, input: const ${title}RequestCodec(), output: const ${title}ResponseCodec())';
+        return '_$name = session.$endpoint<$input, $output>(route: ${route['id']}, input: ${_codecInstance('${title}RequestCodec', route['request'] as Map<String, Object?>, 'session')}, output: ${_codecInstance('${title}ResponseCodec', route['response'] as Map<String, Object?>, 'session')})';
       }(),
       _ =>
-        '$name = SignalEndpoint(session, ${route['id']}, const _${title}Codec(), state: ${kind == 'state'})',
+        '$name = SignalEndpoint(session, ${route['id']}, ${_codecInstance('_${title}Codec', route['message'] as Map<String, Object?>, 'session')}, state: ${kind == 'state'})',
     };
     out.writeln(
       "    ${i == 0 && objects.isEmpty
@@ -585,7 +587,7 @@ String _render(
                     ? '($inputType value) async { await $fieldName(value); return null; }'
                     : fieldName);
           out.writeln(
-            '      final callback$index = _callbackSession\$.registerTypedCallback<$inputType, $outputType>($cb, input: const ${_callbackCodecName(title, index, 'Input')}(), output: const ${_callbackCodecName(title, index, 'Output')}());',
+            '      final callback$index = _callbackSession\$.registerTypedCallback<$inputType, $outputType>($cb, input: ${_codecInstance(_callbackCodecName(title, index, 'Input'), callback['input'] as Map<String, Object?>, '_callbackSession\$')}, output: ${_codecInstance(_callbackCodecName(title, index, 'Output'), callback['output'] as Map<String, Object?>, '_callbackSession\$')});',
           );
           out.writeln('      registrations.add(callback$index);');
           out.writeln('      final callback${index}Id = callback$index.id;');
@@ -645,6 +647,10 @@ String _render(
       )
       ..writeln(
         'final class _\$EmptyCodec implements BinaryCodec<Null> { const _\$EmptyCodec(); @override Uint8List encode(Null value) => Uint8List(0); @override Null decode(Uint8List bytes) { if (bytes.isNotEmpty) throw FormatException("Expected empty response"); return null; } }',
+      )
+      ..writelnIf(
+        needsObjectBinding,
+        'T _bindObject\$<T>(NativeSession? session, BinaryReader reader, T Function(NativeSession, (int, int, int)) bind) { final bound = session ?? (throw StateError(\'Decoding a native object reference requires a session-bound codec\')); return bind(bound, (reader.u32(), reader.u32(), reader.u32())); }',
       )
       ..writelnIf(
         objects.any(
@@ -739,7 +745,7 @@ String _render(
                     ? '($inputType value) async { await $fieldName(value); return null; }'
                     : fieldName);
           out.writeln(
-            '      final callback$index = _session\$.registerTypedCallback<$inputType, $outputType>($cb, input: const ${_callbackCodecName(callbackTitle, index, 'Input')}(), output: const ${_callbackCodecName(callbackTitle, index, 'Output')}());',
+            '      final callback$index = _session\$.registerTypedCallback<$inputType, $outputType>($cb, input: ${_codecInstance(_callbackCodecName(callbackTitle, index, 'Input'), callback['input'] as Map<String, Object?>, '_session\$')}, output: ${_codecInstance(_callbackCodecName(callbackTitle, index, 'Output'), callback['output'] as Map<String, Object?>, '_session\$')});',
           );
           out.writeln('      registrations.add(callback$index);');
           out.writeln('      final callback${index}Id = callback$index.id;');
@@ -772,15 +778,15 @@ String _render(
       }
       if (isStream) {
         out.writeln(
-          '$indent return _session\$.streamEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).open(writer.finish(), timeout: timeout);',
+          '$indent return _session\$.streamEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: ${_codecInstance(responseCodec, response, '_session\$')}).open(writer.finish(), timeout: timeout);',
         );
       } else if (callbacks.isEmpty) {
         out.writeln(
-          '$indent return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).call(writer.finish(), timeout: timeout);',
+          '$indent return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: ${_codecInstance(responseCodec, response, '_session\$')}).call(writer.finish(), timeout: timeout);',
         );
       } else {
         out.writeln(
-          '$indent return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).call(writer.finish(), timeout: timeout).whenComplete(() { for (final registration in registrations) { registration.dispose(); } });',
+          '$indent return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: ${_codecInstance(responseCodec, response, '_session\$')}).call(writer.finish(), timeout: timeout).whenComplete(() { for (final registration in registrations) { registration.dispose(); } });',
         );
         out.writeln(
           '    } catch (_) { for (final registration in registrations) { registration.dispose(); } rethrow; }',
@@ -803,7 +809,7 @@ String _render(
       final type = _type(response);
       final responseCodec = '_\$$name\$${methodName}ResponseCodec';
       out.writeln(
-        'final class $responseCodec implements BinaryCodec<$type> { const $responseCodec(); @override Uint8List encode($type value) { final writer = BinaryWriter();',
+        'final class $responseCodec implements BinaryCodec<$type> { ${_containsObject(response) ? '$responseCodec(this._session\$); final NativeSession? _session\$;' : 'const $responseCodec();'} @override Uint8List encode($type value) { final writer = BinaryWriter();',
       );
       _write(out, response, 'value', '    ');
       out.writeln(
@@ -824,7 +830,7 @@ String _render(
           final suffix = direction == 'input' ? 'Input' : 'Output';
           final codecName = _callbackCodecName(title, index, suffix);
           out.writeln(
-            'final class $codecName implements BinaryCodec<$type> { const $codecName(); @override Uint8List encode($type value) { final writer = BinaryWriter();',
+            'final class $codecName implements BinaryCodec<$type> { ${_containsObject(schema) ? '$codecName(this._session\$); final NativeSession? _session\$;' : 'const $codecName();'} @override Uint8List encode($type value) { final writer = BinaryWriter();',
           );
           _write(out, schema, 'value', '    ');
           out.writeln(
@@ -844,7 +850,15 @@ String _render(
         ..writeln(
           'final class _${title}Codec implements BinaryCodec<${_type(message)}> {',
         )
-        ..writeln('  const _${title}Codec();')
+        ..writeln(
+          _containsObject(message)
+              ? '  _${title}Codec(this._session\$);'
+              : '  const _${title}Codec();',
+        )
+        ..writelnIf(
+          _containsObject(message),
+          '  final NativeSession? _session\$;',
+        )
         ..writeln('  @override Uint8List encode(${_type(message)} value) {')
         ..writeln('    final writer = BinaryWriter();');
       _write(out, message, 'value', '    ');
@@ -867,7 +881,15 @@ String _render(
         'final class ${title}RequestCodec implements BinaryCodec<${_type(request)}> {',
       )
       ..writeln('  /// Encodes and decodes the Zig $name request.')
-      ..writeln('  const ${title}RequestCodec();')
+      ..writeln(
+        _containsObject(request)
+            ? '  ${title}RequestCodec(this._session\$);'
+            : '  const ${title}RequestCodec();',
+      )
+      ..writelnIf(
+        _containsObject(request),
+        '  final NativeSession? _session\$;',
+      )
       ..writeln('  @override Uint8List encode(${_type(request)} value) {')
       ..writeln('    final writer = BinaryWriter();');
     _write(out, request, 'value', '    ');
@@ -885,7 +907,15 @@ String _render(
         'final class ${title}ResponseCodec implements BinaryCodec<${_type(response)}> {',
       )
       ..writeln('  /// Encodes and decodes the Zig $name response.')
-      ..writeln('  const ${title}ResponseCodec();')
+      ..writeln(
+        _containsObject(response)
+            ? '  ${title}ResponseCodec(this._session\$);'
+            : '  const ${title}ResponseCodec();',
+      )
+      ..writelnIf(
+        _containsObject(response),
+        '  final NativeSession? _session\$;',
+      )
       ..writeln('  @override Uint8List encode(${_type(response)} value) {')
       ..writeln('    final writer = BinaryWriter();');
     _write(out, response, 'value', '    ');
@@ -910,7 +940,15 @@ String _render(
         final codecName = _callbackCodecName(title, index, suffix);
         out
           ..writeln('final class $codecName implements BinaryCodec<$type> {')
-          ..writeln('  const $codecName();')
+          ..writeln(
+            _containsObject(schema)
+                ? '  $codecName(this._session\$);'
+                : '  const $codecName();',
+          )
+          ..writelnIf(
+            _containsObject(schema),
+            '  final NativeSession? _session\$;',
+          )
           ..writeln('  @override Uint8List encode($type value) {')
           ..writeln('    final writer = BinaryWriter();');
         _write(out, schema, 'value', '    ');
@@ -1082,8 +1120,32 @@ bool _isLossyOptional(Map<String, Object?> metadata) {
   return child['kind'] == 'optional' || _isEmpty(child);
 }
 
+bool _containsObject(Map<String, Object?> schema) => switch (schema['kind']) {
+  'object' => true,
+  'optional' ||
+  'array' ||
+  'slice' => _containsObject(schema['type'] as Map<String, Object?>),
+  'struct' =>
+    (schema['fields'] as List<Object?>).cast<Map<String, Object?>>().any(
+      (f) => _containsObject(f['type'] as Map<String, Object?>),
+    ),
+  'union' =>
+    (schema['cases'] as List<Object?>).cast<Map<String, Object?>>().any(
+      (c) => _containsObject(c['type'] as Map<String, Object?>),
+    ),
+  _ => false,
+};
+
+String _codecInstance(
+  String className,
+  Map<String, Object?> schema,
+  String sessionExpression,
+) => _containsObject(schema)
+    ? '$className($sessionExpression)'
+    : 'const $className()';
+
 String _type(Map<String, Object?> metadata) => switch (metadata['kind']) {
-  'enum' || 'union' => _identifier(metadata['name']),
+  'enum' || 'union' || 'object' => _identifier(metadata['name']),
   'optional' =>
     _isLossyOptional(metadata)
         ? 'Optional<${_type(metadata['type'] as Map<String, Object?>)}>'
@@ -1180,6 +1242,12 @@ void _write(
     out.writeln('$indent}');
     return;
   }
+  if (metadata['kind'] == 'object') {
+    out.writeln('$indent writer.u32($value._identity\$.\$1);');
+    out.writeln('$indent writer.u32($value._identity\$.\$2);');
+    out.writeln('$indent writer.u32($value._identity\$.\$3);');
+    return;
+  }
   if (metadata['kind'] == 'struct') {
     for (final field in metadata['fields'] as List<Object?>) {
       final item = field as Map<String, Object?>;
@@ -1261,6 +1329,9 @@ String _read(Map<String, Object?> metadata) {
   if (metadata['kind'] == 'slice') {
     final child = metadata['type'] as Map<String, Object?>;
     return 'List.generate(reader.collectionLength(), (_) => ${_read(child)}, growable: false)';
+  }
+  if (metadata['kind'] == 'object') {
+    return '_bindObject\$(_session\$, reader, ${_identifier(metadata['name'])}._)';
   }
   if (_isEmpty(metadata)) return 'null';
   if (metadata['kind'] == 'bytes') return 'Uint8List.fromList(reader.bytes())';
