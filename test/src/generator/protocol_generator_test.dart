@@ -280,13 +280,19 @@ pub fn counterValue(context: *dz.Context, counter: dz.ObjectRef(Counter)) !i32 {
 pub fn echoCounterRef(counter: dz.ObjectRef(Counter)) dz.ObjectRef(Counter) { return counter; }
 ''');
       await generate(project);
-      final generated =
-          await File('${project.path}/lib/src/generated/api.g.dart')
-              .readAsString();
+      final generated = await File(
+        '${project.path}/lib/src/generated/api.g.dart',
+      ).readAsString();
       expect(generated, contains('Counter request'));
-      expect(generated, contains('_bindObject\$(_session\$, reader, Counter._)'));
+      expect(
+        generated,
+        contains('_bindObject\$(_session\$, reader, Counter._)'),
+      );
       expect(generated, contains('writer.u32(value._identity\$.\$1)'));
-      expect(generated, contains('EchoCounterRefResponseCodec(this._session\$)'));
+      expect(
+        generated,
+        contains('EchoCounterRefResponseCodec(this._session\$)'),
+      );
     });
 
     test('generates dynamic slices with count-prefixed elements', () async {

@@ -1,5 +1,16 @@
 ## Unreleased
 
+- Generate dynamic `[]const T` slices as Dart lists, nested optionals and
+  optionals of empty values as the sealed `Optional<T>`, and nonexhaustive
+  Zig enums as sealed classes with an `Unknown(value)` variant that
+  round-trips unrecognized tags.
+- Support callback/deferred and streaming native-object methods, and pass
+  native-object references through generated messages as `dz.ObjectRef(T)`
+  handles leased with `acquire()` on the Zig side.
+- Record an item-6 transport investigation (sustained load, latency,
+  allocation-failure injection, finalizer race, credit policies) confirming
+  the production wake-and-poll transport stays unchanged.
+
 ## 0.1.0-alpha.4
 
 - Fail early in generated/example build hooks and binding generation when PATH

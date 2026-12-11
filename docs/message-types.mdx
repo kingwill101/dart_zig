@@ -18,8 +18,23 @@ layouts.
 | `f32`, `f64` | `double` |
 | `dz.protocol.Text` | `String` |
 | `[]const u8` | `Uint8List` |
+| `[]const T`, `[N]T` | `List<T>` |
+| `?T` | `T?`; nested or empty optionals use `Optional<T>` |
+| Exhaustive named `enum` | Dart `enum` |
+| Nonexhaustive named `enum` | Sealed class with `Unknown(value)` |
 | `void`, `dz.protocol.Empty`, or a zero-field `struct` | `Null` |
 | Nonempty plain Zig `struct` | Dart record with named fields |
+
+Dynamic slices encode a `u32` element count followed by the elements, and
+decode through the same collection-length limit as byte blobs. A plain
+optional `?T` becomes Dart `T?` with a presence byte. When the inner value
+is itself optional or empty, Dart nullability cannot distinguish "present
+null" from "absent", so generation uses the sealed `Optional<T>` type from
+`package:dart_zig` instead: `Optional.none()` for absent and
+`Optional.some(value)` for present. Nonexhaustive enums generate one const
+variant per named case plus `Unknown(value)`, which preserves unrecognized
+tags on the wire; unknown tagged-union tags are still rejected because
+their payload layout is unknowable.
 
 Empty request values are passed as `null`. Empty call results are exposed as
 `Future<void>` rather than `Future<Null>`; their codecs encode zero bytes.

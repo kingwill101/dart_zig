@@ -202,8 +202,12 @@ are borrowed; copy text/byte slices before storing them.
 
 - Objects belong to their original session. Private generation-checked
   identities detect stale, cross-session, and wrong-type use within one asset;
-  no raw pointer crosses into Dart. Native-object references cannot be passed
-  as ordinary message arguments or returned from other methods in this version.
+  no raw pointer crosses into Dart. References can be passed through
+  generated messages as `dz.ObjectRef(T)` on the Zig side and the wrapper
+  type on the Dart side. A handler leases one with `counter.acquire(ctx)`
+  (releasing exactly once) and gets `error.Closed` for stale, foreign, or
+  wrong-type identities. Passing a reference never transfers ownership, and
+  references decoded in another session cannot be used there.
 - `close()` immediately rejects new wrapper calls and returns the same future
   on repeated calls, including failures. Native removal rejects new leases;
   already-acquired leases may finish, and delay destruction until released.
@@ -217,11 +221,17 @@ are borrowed; copy text/byte slices before storing them.
 - `object_capacity` defaults to 64 shared slots per session, independently of
   pending-call capacity. Closing objects with active leases still occupy slots.
   Registration can fail with `Full` after `init`; its value is then destroyed.
-- Methods execute synchronously and serialize **per object**, not in guaranteed
-  submission order. Concurrent calls to different objects can run in parallel.
-  Native mutex waiters occupy workers, including a waiter cancelled while
-  blocked. Keep methods short; long work should check cancellation cooperatively.
-  Timeouts do not roll back side effects.
+- Methods serialize **per object**, not in guaranteed submission order.
+  Concurrent calls to different objects can run in parallel. Native mutex
+  waiters occupy workers, including a waiter cancelled while blocked. Keep
+  methods short; long work should check cancellation cooperatively. Timeouts
+  do not roll back side effects. A method may instead take `dz.Callback`
+  parameters and return `dz.Deferred(Result)`: while pending, the lease and
+  mutex are released, and resume re-acquires both by identity, so other
+  methods can run meanwhile and closing the object completes the pending
+  call with `Closed`. A method returning an iterator struct streams its
+  items, leasing the object per step; closing the object or cancelling the
+  subscription ends the stream as done.
 - `deinit` must be short and thread-agnostic: explicit close/last-lease release
   may run on a worker, but session teardown runs remaining destructors on the
   caller thread, potentially the Dart isolate. Never wait for Dart or reenter
@@ -230,9 +240,8 @@ are borrowed; copy text/byte slices before storing them.
 
 Method inputs/results use the existing message types and fixed-width integers,
 not `usize`/`isize` (native and Wasm have different pointer widths). Private
-object storage has no such wire restriction. Deferred callbacks, streams,
-transferring objects between sessions, and asynchronous destruction are not
-supported for object methods yet.
+object storage has no such wire restriction. Transferring objects between
+sessions and asynchronous destruction are not supported.
 
 Custom application modules that delegate to `dz.handlers.dispatch` must expose
 the same `objects` table and `dart_zig_options` as the typed API module. Standard

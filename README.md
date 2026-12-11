@@ -101,16 +101,18 @@ dart run dart_zig:dart_zig generate
 ```
 
 Optional fields (`?T`) become nullable Dart values when `T` has a non-null
-representation; fixed Zig arrays (`[N]T`) become fixed-length Dart lists. The
-optional presence byte is validated as `0` or `1`, and array writes require
-exactly `N` elements. Exhaustive named Zig enums and tagged unions are generated
-as Dart enums and sealed classes, with their explicit numeric tags preserved.
-Unknown enum or union tags are rejected; nonexhaustive enums and compiler-anonymous
-enum/union types are unsupported. Enum and union tags use a normalized 8-, 16-,
-or 32-bit wire integer, and backing widths above 32 bits are rejected. Dynamic
-slices other than `[]const u8` are not yet supported as generated message types.
-Nested optionals and optionals of empty values are rejected because Dart
-nullability cannot preserve their distinct wire states.
+representation; fixed Zig arrays (`[N]T`) and dynamic slices (`[]const T`)
+become Dart lists. Nested optionals and optionals of empty values use the
+sealed `Optional<T>` type, where Dart nullability cannot preserve distinct
+wire states. The optional presence byte is validated as `0` or `1`, and
+array writes require exactly `N` elements. Exhaustive named Zig enums and
+tagged unions are generated as Dart enums and sealed classes, with their
+explicit numeric tags preserved. Nonexhaustive enums generate sealed classes
+with an `Unknown(value)` variant that round-trips unrecognized tags; unknown
+union tags are rejected because their payload layout is unknowable.
+Compiler-anonymous enum/union types are unsupported. Enum and union tags use
+a normalized 8-, 16-, or 32-bit wire integer, and backing widths above 32
+bits are rejected.
 
 ### 3. Call it from Dart
 
