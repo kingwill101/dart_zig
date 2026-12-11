@@ -1,0 +1,15 @@
+targets:
+  $default:
+    sources:
+      include:
+        - $package$
+        - pubspec.*
+        - lib/**
+        - web/**
+        - zig/**
+      exclude:
+        - zig/.zig-cache/**
+        - zig/zig-out/**
+    builders:
+      dart_zig:wasm:
+        enabled: true

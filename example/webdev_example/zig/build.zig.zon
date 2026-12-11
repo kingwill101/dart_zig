@@ -1,0 +1,10 @@
+.{
+    .name = .webdev_example,
+    .fingerprint = 0xa250cec2cda4f9c2,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.15.2",
+    .dependencies = .{
+        .dart_zig = .{ .path = "../.dart_tool/dart_zig/zig" },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "dart_zig_config.g.zig", "src" },
+}

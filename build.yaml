@@ -1,0 +1,43 @@
+additional_public_assets:
+  - zig/build.zig
+  - zig/build.zig.zon
+  - zig/src/**
+  - zig/vendor/**
+  - dart_zig_sources.bundle
+
+targets:
+  $default:
+    sources:
+      - "$package$"
+      - "pubspec.*"
+      - "lib/**"
+      - "test/**"
+      - "bin/**"
+      - "tool/**"
+      - "web/**"
+      - "zig/build.zig"
+      - "zig/build.zig.zon"
+      - "zig/src/**"
+      - "zig/vendor/**"
+      - "dart_zig_sources.bundle"
+    builders:
+      dart_zig:zig_sources:
+        enabled: true
+
+builders:
+  zig_sources:
+    import: "package:dart_zig/src/zig_sources_builder.dart"
+    builder_factories: ["zigSourcesBuilder"]
+    build_extensions: {"^zig/build.zig": ["dart_zig_sources.bundle"]}
+    auto_apply: none
+    build_to: cache
+    runs_before: ["dart_zig:wasm"]
+  wasm:
+    import: "package:dart_zig/src/wasm_builder.dart"
+    builder_factories: ["wasmBuilder"]
+    build_extensions: {".wasm.asset": [".wasm"]}
+    auto_apply: root_package
+    build_to: cache
+    defaults:
+      generate_for:
+        - "web/*.wasm.asset"

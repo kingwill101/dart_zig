@@ -10,6 +10,8 @@ transport on Web. Application code can keep the same generated session and
 typed endpoint API. When the application has a `web/` directory,
 `dart run dart_zig:dart_zig generate` builds `web/<package_name>.wasm` and
 writes a conditional `session.g.dart` entrypoint. The Web server must serve that asset.
+If a matching `web/<package_name>.wasm.asset` marker exists, generation leaves
+Wasm compilation to the experimental build_runner integration below.
 
 ## Initialize the module
 
@@ -36,7 +38,53 @@ URL, pass `wasmUri` for another location, or provide `wasmBytes` from a custom
 loader. Import the application's generated entrypoint to get its package-specific
 asset name.
 
-## Run the Web example
+## Experimental webdev integration
+
+**Unreleased:** `dart_zig:wasm` is a build_runner builder, so webdev can compile,
+serve and package Zig Wasm as part of its normal pipeline. It does not add a
+new JS bindings layer or custom development server.
+
+The [webdev example](https://github.com/kingwill101/dart_zig/tree/main/example/webdev_example)
+is a complete consumer project:
+
+```sh
+cd example/webdev_example
+dart pub get
+dart run webdev serve --auto=refresh
+```
+
+Its marker, `web/webdev_example.wasm.asset`, contains:
+
+```yaml
+zig_directory: zig
+```
+
+The example's `build.yaml` enables `dart_zig:wasm` and includes `zig/**` in the
+target's sources, excluding `.zig-cache` and `zig-out`. That source declaration
+is important: build_runner must see imported Zig files and added/deleted inputs
+to rebuild correctly. The builder also tracks the SDK's Zig sources through a
+cached internal bundle; there is no checked-in copy of the SDK.
+
+The builder runs the `wasm` target on a snapshot of tracked inputs and expects
+`bin/<marker-basename>.wasm` under the build prefix. It writes the result to the
+asset graph, not the source `web/` directory. After stopping the dev server:
+
+```sh
+dart run webdev build --output web:build/web
+```
+
+No manual Zig command or Wasm copy is needed. Existing generated Dart bindings
+are reused; signature changes still use `dart_zig generate`, while body-only
+Zig changes rebuild under webdev. Remove any previously generated source-tree
+Wasm occupying the builder's output path before enabling its marker.
+
+The initial integration supports the stock local SDK dependency and tracked
+local Zig dependencies within `zig_directory`. URL dependencies and paths
+outside that tree are not supported yet. When switching Zig compiler versions,
+stop webdev and run `dart run build_runner clean` to invalidate cached output.
+This is **not** an automatic Flutter build integration.
+
+## Run the standalone Web example
 
 The [Web example](https://github.com/kingwill101/dart_zig/tree/main/example/web_example)
 builds one typed Zig handler for native Dart and Wasm:

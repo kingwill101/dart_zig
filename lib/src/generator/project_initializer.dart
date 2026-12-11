@@ -1,11 +1,15 @@
 import 'dart:io';
 
+import 'package:yaml/yaml.dart';
+import 'package:yaml_edit/yaml_edit.dart';
+
 import 'api_source.dart';
 
 /// Creates the native files needed by a Dart package using dart_zig.
 void initializeProject({
   required Directory project,
   required String packageName,
+  bool webdev = false,
 }) {
   final handlerSource =
       configuredHandlerSource(project) ?? defaultHandlerSource;
@@ -15,6 +19,8 @@ void initializeProject({
     handlerSource,
     managedSourceConfig,
     'hook/build.dart',
+    if (webdev) 'web/$packageName.wasm.asset',
+    if (webdev) 'build.yaml',
   ];
   // Check every parent before writing any file, including parents of the
   // configurable source. A leaf-only check can follow directory symlinks.
@@ -47,6 +53,11 @@ void initializeProject({
     );
   }
 
+  final pubspec = File('${project.path}/pubspec.yaml');
+  final updatedPubspec = webdev
+      ? _webdevPubspec(pubspec.readAsStringSync())
+      : null;
+
   const dependencyPath = '../.dart_tool/dart_zig/zig';
   final fingerprint = _fingerprint(packageName);
   final files = <String, String>{
@@ -55,6 +66,8 @@ void initializeProject({
     handlerSource: _handlers,
     managedSourceConfig: sourceConfigContents(handlerSource),
     'hook/build.dart': _hook(packageName),
+    if (webdev) 'web/$packageName.wasm.asset': 'zig_directory: zig\n',
+    if (webdev) 'build.yaml': _webdevBuildConfig,
   };
 
   for (final entry in files.entries) {
@@ -63,7 +76,95 @@ void initializeProject({
     file.writeAsStringSync(entry.value);
     stdout.writeln('Created ${entry.key}');
   }
+  if (updatedPubspec != null) {
+    pubspec.writeAsStringSync(updatedPubspec);
+    stdout.writeln('Updated pubspec.yaml with webdev dependencies');
+  }
 }
+
+String _webdevPubspec(String contents) {
+  final document = loadYaml(contents);
+  if (document is! YamlMap) {
+    throw StateError(
+      'Cannot add webdev dependencies: pubspec.yaml must contain a YAML mapping.',
+    );
+  }
+  final dependencies = document['dependencies'];
+  final devDependencies = document['dev_dependencies'];
+  if (_usesFlutter(dependencies) || _usesFlutter(devDependencies)) {
+    throw StateError(
+      'The --webdev option supports plain Dart web packages, not Flutter projects. '
+      'Use Flutter\'s build flow or initialize a separate Dart web package.',
+    );
+  }
+  if (dependencies != null && dependencies is! YamlMap) {
+    throw StateError(
+      'Cannot add webdev dependencies: dependencies must be a YAML mapping.',
+    );
+  }
+  if (devDependencies != null && devDependencies is! YamlMap) {
+    throw StateError(
+      'Cannot add webdev dependencies: dev_dependencies must be a YAML mapping.',
+    );
+  }
+
+  final editor = YamlEditor(contents);
+  if (dependencies == null) {
+    editor.update(['dependencies'], <String, Object?>{});
+  }
+  if (devDependencies == null) {
+    editor.update(['dev_dependencies'], <String, Object?>{});
+  }
+  _addMissing(editor, 'dependencies', const {'web': '^1.1.1'});
+  _addMissing(editor, 'dev_dependencies', const {
+    'build_runner': '^2.16.2',
+    'build_web_compilers': '^4.3.0',
+    'webdev': '^4.0.3',
+  });
+  return editor.toString();
+}
+
+bool _usesFlutter(Object? dependencies) {
+  if (dependencies is! YamlMap) return false;
+  final flutter = dependencies['flutter'];
+  return flutter is YamlMap && flutter['sdk'] == 'flutter';
+}
+
+void _addMissing(
+  YamlEditor editor,
+  String section,
+  Map<String, String> required,
+) {
+  final dependencies = editor.parseAt([section]).value;
+  if (dependencies is! YamlMap) {
+    throw StateError(
+      'Cannot add webdev dependencies: $section must be a YAML mapping.',
+    );
+  }
+  for (final entry in required.entries) {
+    if (!dependencies.containsKey(entry.key)) {
+      editor.update([section, entry.key], entry.value);
+    }
+  }
+}
+
+const _webdevBuildConfig = '''
+targets:
+  \$default:
+    sources:
+      include:
+        - \$package\$
+        - pubspec.*
+        - lib/**
+        - web/**
+        - zig/**
+      exclude:
+        - zig/.zig-cache/**
+        - zig/zig-out/**
+    builders:
+      dart_zig:wasm:
+        enabled: true
+''';
 
 String _fingerprint(String packageName) {
   final scratch = Directory.systemTemp.createTempSync('dart_zig_fingerprint_');

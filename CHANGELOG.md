@@ -10,6 +10,8 @@
 - Record an item-6 transport investigation (sustained load, latency,
   allocation-failure injection, finalizer race, credit policies) confirming
   the production wake-and-poll transport stays unchanged.
+- Add an experimental build_runner Wasm asset builder and a webdev consumer
+  example, with tracked Zig/SDK inputs and cached Wasm outputs.
 
 ## 0.1.0-alpha.4
 

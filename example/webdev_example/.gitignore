@@ -1,0 +1,5 @@
+.dart_tool/
+build/
+pubspec.lock
+zig/.zig-cache/
+zig/zig-out/

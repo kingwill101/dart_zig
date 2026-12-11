@@ -7,11 +7,18 @@ import 'package:dart_zig/build.dart';
 import 'package:dart_zig/src/generator/project_initializer.dart';
 import 'package:dart_zig/src/generator/protocol_generator.dart';
 import 'package:dart_zig/src/generator/public_entrypoint_generator.dart';
+import 'package:dart_zig/src/flutter/wasm_transformer.dart';
 import 'package:native_toolchain_zig/native_toolchain_zig.dart';
 
 /// Initializes a project or generates its Dart bindings from Zig exports.
 Future<void> main(List<String> arguments) async {
   try {
+    if (arguments.any(
+      (argument) => argument == '--input' || argument.startsWith('--input='),
+    )) {
+      await transformZigWasm(arguments, workingDirectory: Directory.current);
+      return;
+    }
     await _run(arguments);
   } on FormatException catch (error) {
     stderr.writeln(error.message);
@@ -23,9 +30,16 @@ Future<void> main(List<String> arguments) async {
 }
 
 Future<void> _run(List<String> arguments) async {
-  if (arguments.length != 1 ||
-      !const {'init', 'generate'}.contains(arguments.single)) {
-    stderr.writeln('Usage: dart run dart_zig:dart_zig <init|generate>');
+  final webdev =
+      arguments.length == 2 &&
+      arguments[0] == 'init' &&
+      arguments[1] == '--webdev';
+  if ((!webdev && arguments.length != 1) ||
+      !(arguments.firstOrNull == 'init' ||
+          arguments.firstOrNull == 'generate')) {
+    stderr.writeln(
+      'Usage: dart run dart_zig:dart_zig <init|generate> [--webdev]',
+    );
     exitCode = 64;
     return;
   }
@@ -44,14 +58,20 @@ Future<void> _run(List<String> arguments) async {
   if (library == null) throw StateError('Cannot locate the dart_zig package');
   final sharedZigDir = Directory.fromUri(library.resolve('../zig/'));
 
-  if (arguments.single == 'init') {
+  if (arguments.first == 'init') {
     try {
-      initializeProject(project: project, packageName: name);
+      initializeProject(project: project, packageName: name, webdev: webdev);
     } on StateError catch (error) {
       stderr.writeln(error.message);
       exitCode = 1;
       return;
     }
+  }
+
+  if (webdev) {
+    stdout.writeln('Run: dart pub get');
+    stdout.writeln('Develop: dart run webdev serve --auto=refresh');
+    stdout.writeln('Build: dart run webdev build --output web:build/web');
   }
 
   if (name != 'dart_zig') resolveApiSource(project);
@@ -105,6 +125,16 @@ Future<void> _buildWebAsset({
 }) async {
   if (!Directory('${project.path}/web').existsSync() ||
       !File('${project.path}/zig/build.zig').existsSync()) {
+    return;
+  }
+  if (File('${project.path}/web/$packageName.wasm.asset').existsSync()) {
+    stdout.writeln('Wasm asset managed by build_runner: $packageName.wasm');
+    return;
+  }
+  if (File('${project.path}/assets/$packageName.wasm.asset').existsSync()) {
+    stdout.writeln(
+      'Wasm asset managed by Flutter transformer: $packageName.wasm',
+    );
     return;
   }
 

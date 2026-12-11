@@ -80,6 +80,33 @@ dart run dart_zig:dart_zig init
 build or hook; use the [manual setup guide](doc/generation.md#session-setup)
 when integrating an existing project.
 
+For a fresh Dart web package, `dart run dart_zig:dart_zig init --webdev`
+also creates `web/<package>.wasm.asset` and the Web `build.yaml` configuration,
+and adds any missing `web`, `build_runner`, `build_web_compilers`, and `webdev`
+dependencies to `pubspec.yaml`, preserving dependency declarations already
+present. It refuses to overwrite an existing marker or `build.yaml`; integrate
+those configuration files manually. Then run:
+
+```sh
+dart pub get
+dart run webdev serve --auto=refresh
+dart run webdev build --output web:build/web
+```
+
+Flutter Web can compile and bundle the same Zig sources through Flutter's
+asset-transformer support. Add a marker asset under `assets/`, configure the
+`dart_zig` transformer in `pubspec.yaml`, and load the resulting asset through
+`rootBundle` before calling `initializeZig`; see the
+[Flutter Web example](example/typed_signal_flutter_example/README.md). Flutter's
+transformer depfile tracks Zig sources and directories. The directories allow
+Flutter Web development asset invalidation to notice source additions and
+removals. Flutter's assemble file store treats directory inputs as dirty on each
+build, so `flutter build web` recompiles the Wasm asset on each asset assembly
+rather than caching it incrementally. The depfile protocol and asset
+`platforms: [web]` filtering are supported by Flutter 3.47.0 and newer; the
+example declares Flutter `>=3.47.0` and was validated with 3.50.2. Native build
+hooks remain enabled; the Wasm transformer is restricted to Web assets.
+
 ### 2. Define the Zig handler
 
 Replace the starter in `zig/src/handlers.zig` with a positional handler:
