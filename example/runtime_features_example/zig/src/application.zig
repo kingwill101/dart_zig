@@ -4,8 +4,9 @@ const models = @import("models");
 
 comptime {
     _ = @import("extra_exports.zig");
+    if (@import("builtin").os.tag != .freestanding)
+        _ = @import("benchmark_external");
 }
-
 
 const Counter = struct {
     value: dz.Atomic(i64),
@@ -16,6 +17,8 @@ const Counter = struct {
 const Counters = dz.HandleTable(*Counter, Counter.destroy);
 pub const Application = struct {
     counters: Counters,
+    benchmark_payload: ?[]u8 = null,
+    benchmark_mutex: @FieldType(dz.Runtime, "mutex") = .{},
     pub fn create() !*Application {
         const self = try dz.allocator.create(Application);
         errdefer dz.allocator.destroy(self);
@@ -23,6 +26,7 @@ pub const Application = struct {
         return self;
     }
     pub fn destroy(self: *Application) void {
+        if (self.benchmark_payload) |payload| dz.allocator.free(payload);
         self.counters.deinit();
         dz.allocator.destroy(self);
     }
@@ -47,6 +51,22 @@ pub fn dispatch(context: *dz.Context, kind: dz.frames.Kind, _: u32, bytes: []con
     const app: *Application = @ptrCast(@alignCast(context.application().?));
     if (context.isStream() != (context.operation() == models.Operations.squares)) return error.InvalidOperationMode;
     switch (context.operation()) {
+        250 => { // Opt-in delivery benchmark: prepare its immutable native source.
+            const size = try reader.int(u32);
+            try reader.finish();
+            const payload = try @import("benchmark_payload").create(dz.allocator, size);
+            app.benchmark_mutex.lock();
+            defer app.benchmark_mutex.unlock();
+            if (app.benchmark_payload) |previous| dz.allocator.free(previous);
+            app.benchmark_payload = payload;
+            try context.complete(&.{});
+        },
+        251 => { // Source-to-output copy through the real bounded session transport.
+            try reader.finish();
+            app.benchmark_mutex.lock();
+            defer app.benchmark_mutex.unlock();
+            try context.complete(app.benchmark_payload orelse return error.Unconfigured);
+        },
         models.Operations.sum => {
             const a = try reader.int(i64);
             const b = try reader.int(i64);

@@ -106,6 +106,16 @@ without backpressure is not equivalent to the production runtime.
 
 No external typed-data transport is enabled by this change.
 
+An opt-in [external typed-data benchmark](../example/runtime_features_example/benchmark/external_typed_data.md)
+now exercises actual external posts alongside copied, explicitly disposed, and
+GC-owned session results. Its local Zig 0.15.2/0.16.0 reports include lifetime and
+closed-port checks. Explicit GC is confined to untimed cleanup. These bounded
+burst observations do not establish a production speedup: the paths differ in
+request/push scheduling, allocation reuse, and retained-memory limits. In
+particular, a session's queue/cache limits do not bound all application-retained
+owned views, while the experimental external path holds allocation credit until
+the VM finalizer runs. The default transport remains unchanged.
+
 ## Header integrity
 
 `zig/vendor/dart/provenance.json` pins verified SDK source checksums. Run

@@ -2,6 +2,9 @@
 
 - Fail early in generated/example build hooks and binding generation when PATH
   selects an unsupported Zig version, with supported-version guidance.
+- Add an opt-in native external typed-data benchmark with recorded bounded-burst
+  observations, explicit finalizer accounting, and failed-post/shutdown checks.
+  Keep the production wake-and-poll transport unchanged.
 - Generate reusable Dart enums and sealed tagged-union variants from named Zig
   types, preserving signed/sparse numeric tags and rejecting unknown tags and
   declaration collisions. Support composition with records, optionals and arrays.
