@@ -568,7 +568,9 @@ Future<void> runPortableChecks({bool checkNativeRetention = false}) async {
     );
   }
   check(ownedView.single == 42, 'owned view survives session destruction');
-  // GC finalization is intentionally not asserted: its timing is nondeterministic.
+  // GC finalization timing is nondeterministic in these portable checks; the
+  // native bin forces GC through the VM service to assert exactly-once
+  // release for a subview-only reference (checkOwnedViewLifetime).
 }
 
 Future<void> runObjectChecks() async {

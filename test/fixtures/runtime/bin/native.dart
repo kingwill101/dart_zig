@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -232,6 +234,206 @@ Future<void> checkBridge() async {
   }
 }
 
+final _deepValue = (
+  choice: <DeepChoice?>[
+    const DeepChoice.nested([Mode.cold, null]),
+    const DeepChoice.direct(Status.high),
+  ],
+  array: <List<Mode?>>[
+    [Mode.warm],
+    [null],
+  ],
+);
+
+const _expectedDeepBytes = [
+  1,
+  1,
+  0x20,
+  0xa1,
+  7,
+  0,
+  1,
+  1,
+  0xc7,
+  0,
+  1,
+  0xff,
+  0xff,
+  0xff,
+  0xff,
+  0xff,
+  0x1f,
+  1,
+  0x25,
+  0,
+];
+
+Future<void> _collectGarbage(Uri server) async {
+  final client = HttpClient()..findProxy = (_) => 'DIRECT';
+  try {
+    final uri = server
+        .resolve('getAllocationProfile')
+        .replace(
+          queryParameters: {
+            'isolateId': developer.Service.getIsolateId(Isolate.current)!,
+            'gc': 'true',
+          },
+        );
+    final response = await (await client.getUrl(uri)).close();
+    final body = jsonDecode(await utf8.decoder.bind(response).join()) as Map;
+    if (response.statusCode != 200 || body.containsKey('error')) {
+      throw StateError('VM-service GC failed: ${body['error']}');
+    }
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<void> _collectUntil(Uri server, bool Function() ready) async {
+  var rounds = 0;
+  while (!ready() && rounds < 8) {
+    await _collectGarbage(server);
+    rounds++;
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+  check(ready(), 'forced GC did not reach the expected native state');
+}
+
+/// Collects until [count] stops changing, flushing pending finalizers.
+Future<void> _collectUntilStable(Uri server, int Function() count) async {
+  var previous = count();
+  for (var round = 0; round < 8; round++) {
+    await _collectGarbage(server);
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    final current = count();
+    if (current == previous) return;
+    previous = current;
+  }
+  throw StateError('native buffer counts did not settle under forced GC');
+}
+
+/// Returns only a Dart subview of an owned view. The parent owned view, its
+/// originating slice and buffer, and the session all become unreachable here,
+/// so the returned subview is the sole surviving reference to the allocation.
+Future<Uint8List> _ownedSubviewOnly() async {
+  final session = createSession();
+  try {
+    final buffer = await session
+        .callBuffer(
+          ZigApi.echoDeepRoute,
+          const EchoDeepRequestCodec().encode(_deepValue),
+        )
+        .result;
+    try {
+      check(
+        buffer.view.toString() == _expectedDeepBytes.toString(),
+        'echoDeep reply bytes',
+      );
+      final slice = buffer.slice(1, 4);
+      try {
+        final owned = slice.asOwnedView();
+        final subview = Uint8List.sublistView(owned, 1);
+        subview[0] = 99;
+        check(
+          owned[1] == 99 && slice.view[1] == 99 && buffer.view[2] == 99,
+          'subview aliases the owned allocation',
+        );
+        return subview;
+      } finally {
+        slice.dispose();
+      }
+    } finally {
+      buffer.dispose();
+      buffer.dispose();
+    }
+  } finally {
+    await session.close();
+  }
+}
+
+/// A subview that is the only surviving reference keeps its native allocation
+/// valid across disposal, session shutdown, and GC; dropping it releases the
+/// allocation exactly once.
+Future<void> checkOwnedViewLifetime() async {
+  final service = await developer.Service.getInfo();
+  final server = service.serverUri;
+  if (server == null) {
+    throw StateError(
+      'owned-view lifetime checks require VM-service GC; '
+      'run with dart --enable-vm-service=0 run bin/native.dart',
+    );
+  }
+  // Earlier checks may leave unreachable owned views behind; settle first so
+  // the baseline counts only allocations that are still referenced.
+  await _collectUntilStable(server, native.dz_live_buffers);
+  final baselineBuffers = native.dz_live_buffers();
+  final baselineBytes = native.dz_live_buffer_bytes();
+
+  var subview = await _ownedSubviewOnly();
+  check(
+    subview.toString() == [99, 0xa1].toString(),
+    'subview remains valid after buffer, slice, and session disposal',
+  );
+  check(
+    native.dz_live_buffers() == baselineBuffers + 1 &&
+        native.dz_live_buffer_bytes() > baselineBytes,
+    'subview alone retains exactly one native allocation',
+  );
+
+  // A GC cycle must not release the allocation while the subview is reachable.
+  await _collectUntilStable(server, native.dz_live_buffers);
+  check(
+    native.dz_live_buffers() == baselineBuffers + 1 &&
+        subview.toString() == [99, 0xa1].toString(),
+    'GC leaves the subview-only allocation untouched',
+  );
+  subview[1] = 7;
+  check(subview[1] == 7, 'subview storage stays writable after GC');
+
+  // Dropping the last reference releases the allocation exactly once: counts
+  // return to baseline and stay there across another GC cycle.
+  subview = Uint8List(0);
+  await _collectUntil(
+    server,
+    () => native.dz_live_buffers() == baselineBuffers,
+  );
+  check(
+    native.dz_live_buffer_bytes() == baselineBytes,
+    'GC release returns the allocation bytes',
+  );
+  await _collectUntilStable(server, native.dz_live_buffers);
+  check(
+    native.dz_live_buffers() == baselineBuffers &&
+        native.dz_live_buffer_bytes() == baselineBytes,
+    'a second GC does not release the same allocation again',
+  );
+
+  // The native allocator and pool stay healthy after the finalizer release.
+  final session = createSession();
+  try {
+    final buffer = await session
+        .callBuffer(
+          ZigApi.echoDeepRoute,
+          const EchoDeepRequestCodec().encode(_deepValue),
+        )
+        .result;
+    try {
+      check(
+        buffer.view.toString() == _expectedDeepBytes.toString(),
+        'native calls still return correct bytes after release',
+      );
+    } finally {
+      buffer.dispose();
+    }
+  } finally {
+    await session.close();
+  }
+  check(
+    native.dz_live_buffers() == baselineBuffers,
+    'post-release session leaves no buffers behind',
+  );
+}
+
 Future<void> run() async {
   await checkLifecycle();
   await checkBridge();
@@ -262,6 +464,7 @@ Future<void> run() async {
   );
   extra.test_sender_release();
   await runPortableChecks(checkNativeRetention: true);
+  await checkOwnedViewLifetime();
   print('Native subsystem checks passed');
 }
 
