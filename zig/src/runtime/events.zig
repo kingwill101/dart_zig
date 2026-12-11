@@ -145,8 +145,10 @@ pub fn relay(context: anytype, comptime routes: anytype, comptime name: anytype,
 }
 
 pub fn relayRoute(context: anytype, comptime route: anytype, route_id_value: u32, bytes: []const u8) !void {
-    var envelope: codec.Reader = .{ .bytes = bytes };
-    var metadata: codec.Reader = .{ .bytes = try envelope.blob() };
+    var arena: std.heap.ArenaAllocator = .init(context.runtime.buffers.allocator);
+    defer arena.deinit();
+    var envelope: codec.Reader = .{ .bytes = bytes, .allocator = arena.allocator() };
+    var metadata: codec.Reader = .{ .bytes = try envelope.blob(), .allocator = arena.allocator() };
     _ = try metadata.decode(route.message);
     try metadata.finish();
     _ = try envelope.blob();

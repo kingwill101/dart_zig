@@ -170,7 +170,11 @@ fn invoke(comptime handler: anytype, allocator: std.mem.Allocator, context: anyt
     if (comptime isStream(@TypeOf(handler)) and hasBorrowedRequest(Request)) {
         @compileError("Stream requests cannot contain borrowed slices; use owned data before retaining a request");
     }
-    var reader: codec.Reader = .{ .bytes = bytes };
+    // Decoded slices live in an arena freed when dispatch returns, after the
+    // reply has been encoded and completed. Borrowed views are unaffected.
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    var reader: codec.Reader = .{ .bytes = bytes, .allocator = arena.allocator() };
     const Handler = @TypeOf(handler);
     const request: Request = if (comptime requestCount(Handler) > 1) blk: {
         var decoded: Request = undefined;

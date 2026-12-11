@@ -33,6 +33,17 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
             try writeAt(writer, info.child, path ++ "[]");
             try writer.writeAll("}");
         },
+        .pointer => |info| {
+            if (info.size != .slice)
+                @compileError("Unsupported pointer type at " ++ path ++ ": " ++ @typeName(T) ++ "; use a slice");
+            if (T != if (info.is_const) []const info.child else []info.child)
+                @compileError("Sentinel or qualified slice at " ++ path ++ " is unsupported");
+            if (@sizeOf(info.child) == 0)
+                @compileError("Slice of empty values at " ++ path ++ " is unsupported");
+            try writer.writeAll("{\"kind\":\"slice\",\"type\":");
+            try writeAt(writer, info.child, path ++ "[]");
+            try writer.writeAll("}");
+        },
         .int => |info| {
             if (info.bits != 8 and info.bits != 16 and info.bits != 32 and info.bits != 64) {
                 @compileError("Unsupported message type at " ++ path ++ ": " ++ @typeName(T) ++ "; use an 8-, 16-, 32-, or 64-bit integer");

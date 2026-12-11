@@ -115,7 +115,9 @@ pub fn Callback(comptime I: type, comptime O: type) type {
 
                 fn resumeReply(ctx: @TypeOf(context), pointer: *anyopaque, bytes: []const u8) !void {
                     const self_state: *@This() = @ptrCast(@alignCast(pointer));
-                    var reader: codec.Reader = .{ .bytes = bytes };
+                    var arena: std.heap.ArenaAllocator = .init(self_state.allocator);
+                    defer arena.deinit();
+                    var reader: codec.Reader = .{ .bytes = bytes, .allocator = arena.allocator() };
                     const reply = try reader.decode(O);
                     try reader.finish();
                     const raw = @call(.auto, continuation, .{ ctx, self_state.value, reply });

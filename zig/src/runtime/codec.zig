@@ -77,6 +77,14 @@ pub const Writer = struct {
             .array => {
                 for (input) |value| try self.encode(value);
             },
+            .pointer => |info| {
+                if (info.size != .slice) @compileError("Unsupported protocol pointer type: " ++ @typeName(T));
+                if (T != if (info.is_const) []const info.child else []info.child) @compileError("Sentinel or qualified protocol slices are unsupported: " ++ @typeName(T));
+                if (@sizeOf(info.child) == 0) @compileError("Protocol slices of empty values are unsupported: " ++ @typeName(T));
+                if (input.len > std.math.maxInt(u32)) return error.TooLarge;
+                try self.int(u32, @intCast(input.len));
+                for (input) |value| try self.encode(value);
+            },
             .@"struct" => |info| {
                 if (info.is_tuple) @compileError("Tuple protocol values are unsupported");
                 inline for (info.fields) |field| try self.encode(@field(input, field.name));
@@ -87,9 +95,12 @@ pub const Writer = struct {
 };
 
 /// Returned byte/string views borrow the input. Copy them before releasing it.
+/// Slice values are instead allocated from [allocator] (usually an arena
+/// scoped to one dispatch) and borrow nothing from the input.
 pub const Reader = struct {
     bytes: []const u8,
     offset: usize = 0,
+    allocator: ?std.mem.Allocator = null,
 
     pub fn raw(self: *Reader, length: usize) ![]const u8 {
         if (length > self.bytes.len - self.offset) return error.Truncated;
@@ -168,6 +179,18 @@ pub const Reader = struct {
                 if (comptime info.sentinel()) |sentinel| result[info.len] = sentinel;
                 break :blk result;
             },
+            .pointer => |info| blk: {
+                if (info.size != .slice) @compileError("Unsupported protocol pointer type: " ++ @typeName(T));
+                if (T != if (info.is_const) []const info.child else []info.child) @compileError("Sentinel or qualified protocol slices are unsupported: " ++ @typeName(T));
+                if (@sizeOf(info.child) == 0) @compileError("Protocol slices of empty values are unsupported: " ++ @typeName(T));
+                const allocator = self.allocator orelse return error.SliceNeedsAllocator;
+                const count = try self.int(u32);
+                // Every supported element encodes at least one byte.
+                if (count > self.bytes.len - self.offset) return error.Truncated;
+                const slice = try allocator.alloc(info.child, count);
+                for (slice) |*value| value.* = try self.decode(info.child);
+                break :blk slice;
+            },
             .@"struct" => |info| blk: {
                 if (info.is_tuple) @compileError("Tuple protocol values are unsupported");
                 if (info.fields.len == 0) break :blk .{};
@@ -199,6 +222,32 @@ test "enum and tagged union values use normalized explicit tags" {
     try reader.finish();
     var unknown: Reader = .{ .bytes = &.{ 7, 3 } };
     try std.testing.expectError(error.InvalidTag, unknown.decode(Choice));
+}
+
+test "slices round-trip with count prefixes and reject forged counts" {
+    const Input = struct { values: []const u16, labels: []const []const u8 };
+    const input: Input = .{ .values = &.{ 7, 8, 9 }, .labels = &.{ "a", "bc" } };
+    var writer: Writer = .{ .allocator = std.testing.allocator, .max_bytes = 64 };
+    defer writer.deinit();
+    try writer.encode(input);
+    try std.testing.expectEqualSlices(u8, &.{
+        3, 0, 0, 0, 7, 0, 8, 0, 9, 0, // values: u32 count + u16 elements
+        2, 0, 0, 0, 1, 0, 0, 0, 'a', // labels: u32 count + length-prefixed blobs
+        2, 0, 0, 0, 'b', 'c',
+    }, writer.bytes.items);
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var reader: Reader = .{ .bytes = writer.bytes.items, .allocator = arena.allocator() };
+    const decoded: Input = try reader.decode(Input);
+    try std.testing.expectEqualSlices(u16, input.values, decoded.values);
+    try std.testing.expectEqual(2, decoded.labels.len);
+    try std.testing.expectEqualStrings("a", decoded.labels[0]);
+    try std.testing.expectEqualStrings("bc", decoded.labels[1]);
+    try reader.finish();
+    var forged: Reader = .{ .bytes = &.{ 0xff, 0xff, 0xff, 0xff, 1 }, .allocator = arena.allocator() };
+    try std.testing.expectError(error.Truncated, forged.decode([]const u16));
+    var no_allocator: Reader = .{ .bytes = &.{ 1, 7, 0 } };
+    try std.testing.expectError(error.SliceNeedsAllocator, no_allocator.decode([]const u16));
 }
 
 /// Shared tag-width rule for runtime codecs and generated metadata.

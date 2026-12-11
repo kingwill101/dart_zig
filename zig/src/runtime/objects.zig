@@ -131,7 +131,9 @@ pub fn dispatch(comptime Api: type, context: anytype, kind: frames.Kind, route_i
             if (kind != .call) return error.InvalidOperationMode;
             const store = context.runtime.objects orelse return error.ObjectsDisabled;
             const allocator = store.allocator;
-            var reader: codec.Reader = .{ .bytes = bytes };
+            var arena: std.heap.ArenaAllocator = .init(allocator);
+            defer arena.deinit();
+            var reader: codec.Reader = .{ .bytes = bytes, .allocator = arena.allocator() };
             var value = try callDecoded(T.init, T, true, context, null, &reader);
             const owned = allocator.create(Box(T)) catch |err| {
                 if (comptime @hasDecl(T, "deinit")) value.deinit();
@@ -169,7 +171,9 @@ pub fn dispatch(comptime Api: type, context: anytype, kind: frames.Kind, route_i
             if (route_id_value == route(field.name, decl.name)) {
                 if (kind != .call) return error.InvalidOperationMode;
                 const store = context.runtime.objects orelse return error.ObjectsDisabled;
-                var reader: codec.Reader = .{ .bytes = bytes };
+                var arena: std.heap.ArenaAllocator = .init(store.allocator);
+                defer arena.deinit();
+                var reader: codec.Reader = .{ .bytes = bytes, .allocator = arena.allocator() };
                 const identity = try readIdentity(&reader);
                 var writer: codec.Writer = .{ .allocator = store.allocator, .max_bytes = context.runtime.output.max_bytes };
                 defer writer.deinit();
