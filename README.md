@@ -183,6 +183,7 @@ dart run bin/main.dart
 | Start here | What it demonstrates |
 | --- | --- |
 | [Calls](example/calls_example/README.md) | A generated API and one async call |
+| [Message types](example/message_types_example/README.md) | Every generated message type in one consumer |
 | [Runtime features](example/runtime_features_example/README.md) | Calls, streams, callbacks, ownership, and cleanup together |
 | [Direct FFI](example/minimal_example/README.md) | A synchronous function without `dart_zig` |
 | [Native requests](example/native_requests_example/README.md) | Native-to-Dart request/reply through `dart_api_dl` |

@@ -1,0 +1,15 @@
+name: message_types_example
+description: Every generated dart_zig message type in one standalone example.
+publish_to: none
+version: 0.1.0
+environment:
+  sdk: ^3.13.0
+dependencies:
+  dart_zig:
+    path: ../..
+  ffi: ^2.2.0
+  hooks: ^2.2.0
+  logging: ^1.3.0
+  native_toolchain_zig: ^0.3.0
+dev_dependencies:
+  lints: ^6.1.0
