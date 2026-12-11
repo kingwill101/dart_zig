@@ -225,6 +225,43 @@ pub fn bad(_: Request) void {}
       },
     );
 
+    test('generates deferred and streaming object methods', () async {
+      final project = await projectFor('''
+const dz = @import("dart_zig");
+const Counter = struct {
+    value: i32,
+    pub fn init(_: *dz.Context, initial: i32) !@This() { return .{ .value = initial }; }
+    pub fn plusCallback(self: *@This(), context: *dz.Context, delta: i32, callback: dz.Callback(i32, i32)) !dz.Deferred(i32) {
+        return callback.call(context, self.value + delta);
+    }
+    pub fn countDown(self: *@This(), amount: u32) Down { return .{ .value = self.value, .remaining = amount }; }
+};
+const Down = struct {
+    pub const Item = i32;
+    value: i32,
+    remaining: u32,
+    pub fn next(self: *@This()) ?i32 {
+        if (self.remaining == 0) return null;
+        self.remaining -= 1;
+        const value = self.value;
+        self.value -= 1;
+        return value;
+    }
+};
+pub const objects = .{ .Counter = Counter };
+pub const dart_zig_options = .{ .object_capacity = 4 };
+pub fn ping() void {}
+''');
+      await generate(project);
+      final generated = await File(
+        '${project.path}/lib/src/generated/api.g.dart',
+      ).readAsString();
+      expect(generated, contains('registerTypedCallback'));
+      expect(generated, contains('writer.u32(callback1Id)'));
+      expect(generated, contains('Stream<int> countDown'));
+      expect(generated, contains('.streamEndpoint<Uint8List, int>'));
+    });
+
     test('generates dynamic slices with count-prefixed elements', () async {
       final project = await projectFor('''
 pub const Request = struct { values: []const u16, labels: []const []const u8 };

@@ -270,7 +270,14 @@ String _render(
   final callbackRoutes = routes.where(
     (route) => (route['callbacks'] as List<Object?>? ?? const []).isNotEmpty,
   );
-  final hasCallbacks = callbackRoutes.isNotEmpty;
+  final hasObjectCallbacks = objects.any(
+    (object) =>
+        (object['methods'] as List<Object?>).cast<Map<String, Object?>>().any(
+          (method) =>
+              (method['callbacks'] as List<Object?>? ?? const []).isNotEmpty,
+        ),
+  );
+  final hasCallbacks = callbackRoutes.isNotEmpty || hasObjectCallbacks;
   final declarations = <String, Map<String, Object?>>{};
   void collect(Map<String, Object?> schema) {
     final kind = schema['kind'];
@@ -324,6 +331,12 @@ String _render(
       final item = method as Map<String, Object?>;
       collect(item['request'] as Map<String, Object?>);
       collect(item['response'] as Map<String, Object?>);
+      for (final callback
+          in (item['callbacks'] as List<Object?>? ?? const [])) {
+        final cb = callback as Map<String, Object?>;
+        collect(cb['input'] as Map<String, Object?>);
+        collect(cb['output'] as Map<String, Object?>);
+      }
     }
   }
   final nominalNames = <String, String>{
@@ -335,6 +348,15 @@ String _render(
     for (final route in routes)
       if (route['kind'] == 'call' || route['kind'] == 'stream')
         '${_title(_identifier(route['name']))}ResponseCodec': 'route codec',
+    for (final object in objects)
+      for (final method
+          in (object['methods'] as List<Object?>).cast<Map<String, Object?>>())
+        for (final callback
+            in (method['callbacks'] as List<Object?>? ?? const [])
+                .cast<Map<String, Object?>>())
+          for (final direction in ['Input', 'Output'])
+            '${_identifier(object['name'])}${_title(_identifier(method['name']))}\$Callback${callback['index']}\$$direction\$Codec':
+                'native object callback codec',
   };
   void reserveNominal(String name, String identity) {
     if (!RegExp(r'^[A-Z]').hasMatch(name)) {
@@ -663,49 +685,108 @@ String _render(
       final fields = positional
           ? (request['fields'] as List<Object?>).cast<Map<String, Object?>>()
           : <Map<String, Object?>>[];
+      final callbacks = (method['callbacks'] as List<Object?>? ?? const [])
+          .cast<Map<String, Object?>>();
+      final isStream = method['kind'] == 'stream';
+      final callbackTitle = '$name${_title(methodName)}';
       final params = method['hasRequest'] == false
           ? ''
           : positional
-          ? fields
-                .map(
-                  (f) =>
-                      '${_type(f['type'] as Map<String, Object?>)} ${_identifier(f['name'])}',
-                )
+          ? fields.indexed
+                .map((entry) {
+                  final item = entry.$2;
+                  final cb = _callbackIn(callbacks, entry.$1);
+                  return '${cb == null ? _type(item['type'] as Map<String, Object?>) : _callbackType(cb)} ${_identifier(item['name'])}';
+                })
                 .join(', ')
-          : '${_type(request)} request';
+          : callbacks.isEmpty
+          ? '${_type(request)} request'
+          : '${_callbackType(callbacks.single)} request';
       final response = method['response'] as Map<String, Object?>;
       final result = _isEmpty(response) ? 'void' : _type(response);
       final methodId = method['id'];
       final responseCodec = '_\$$name\$${methodName}ResponseCodec';
-      out
-        ..writeln(
-          '  Future<$result> $methodName(${params.isEmpty ? '' : '$params, '}{Duration? timeout}) {',
-        )
-        ..writeln(
-          "    if (_closed\$ || _session\$.isClosed) { throw StateError('Native object is closed'); }",
-        )
-        ..writeln(
-          '    final writer = BinaryWriter()..u32(_identity\$.\$1)..u32(_identity\$.\$2)..u32(_identity\$.\$3);',
-        );
-      if (method['hasRequest'] != false) {
-        if (positional) {
-          for (final field in fields) {
-            _write(
-              out,
-              field['type'] as Map<String, Object?>,
-              _identifier(field['name']),
-              '    ',
-            );
-          }
-        } else {
-          _write(out, request, 'request', '    ');
+      out.writeln(
+        '  ${isStream ? 'Stream<$result>' : 'Future<$result>'} $methodName(${params.isEmpty ? '' : '$params, '}{Duration? timeout}) {',
+      );
+      out.writeln(
+        "    if (_closed\$ || _session\$.isClosed) { throw StateError('Native object is closed'); }",
+      );
+      final indent = callbacks.isEmpty ? '    ' : '      ';
+      if (callbacks.isNotEmpty) {
+        out.writeln('    final registrations = <CallbackRegistration>[];');
+        out.writeln('    try {');
+        for (final callback in callbacks) {
+          final index = callback['index'] as int;
+          final fieldName = positional
+              ? _identifier(fields[index]['name'])
+              : 'request';
+          final inputType = _type(callback['input'] as Map<String, Object?>);
+          final emptyInput = _isEmpty(
+            callback['input'] as Map<String, Object?>,
+          );
+          final emptyOutput = _isEmpty(
+            callback['output'] as Map<String, Object?>,
+          );
+          final outputType = emptyOutput
+              ? 'Null'
+              : _type(callback['output'] as Map<String, Object?>);
+          final cb = emptyInput
+              ? (emptyOutput
+                    ? '(Null _) async { await $fieldName(); return null; }'
+                    : '(Null _) => $fieldName()')
+              : (emptyOutput
+                    ? '($inputType value) async { await $fieldName(value); return null; }'
+                    : fieldName);
+          out.writeln(
+            '      final callback$index = _session\$.registerTypedCallback<$inputType, $outputType>($cb, input: const ${_callbackCodecName(callbackTitle, index, 'Input')}(), output: const ${_callbackCodecName(callbackTitle, index, 'Output')}());',
+          );
+          out.writeln('      registrations.add(callback$index);');
+          out.writeln('      final callback${index}Id = callback$index.id;');
         }
       }
-      out
-        ..writeln(
-          '    return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).call(writer.finish(), timeout: timeout);',
-        )
-        ..writeln('  }');
+      out.writeln(
+        '${indent}final writer = BinaryWriter()..u32(_identity\$.\$1)..u32(_identity\$.\$2)..u32(_identity\$.\$3);',
+      );
+      if (method['hasRequest'] != false) {
+        if (positional) {
+          for (final (index, field) in fields.indexed) {
+            if (_callbackIn(callbacks, index) != null) {
+              out.writeln('$indent writer.u32(callback${index}Id);');
+            } else {
+              _write(
+                out,
+                field['type'] as Map<String, Object?>,
+                _identifier(field['name']),
+                indent,
+              );
+            }
+          }
+        } else if (callbacks.isNotEmpty) {
+          out.writeln(
+            '$indent writer.u32(callback${callbacks.single['index']}Id);',
+          );
+        } else {
+          _write(out, request, 'request', indent);
+        }
+      }
+      if (isStream) {
+        out.writeln(
+          '$indent return _session\$.streamEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).open(writer.finish(), timeout: timeout);',
+        );
+      } else if (callbacks.isEmpty) {
+        out.writeln(
+          '$indent return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).call(writer.finish(), timeout: timeout);',
+        );
+      } else {
+        out.writeln(
+          '$indent return _session\$.callEndpoint<Uint8List, $result>(route: $methodId, input: const _\$RawBytesCodec(), output: const $responseCodec()).call(writer.finish(), timeout: timeout).whenComplete(() { for (final registration in registrations) { registration.dispose(); } });',
+        );
+        out.writeln(
+          '    } catch (_) { for (final registration in registrations) { registration.dispose(); } rethrow; }',
+        );
+      }
+      out.writeln('  }');
     }
     out
       ..writeln('  Future<void> close() {')
@@ -728,6 +809,29 @@ String _render(
       out.writeln(
         'return writer.finish(); } @override $type decode(Uint8List bytes) { final reader = BinaryReader(bytes); final value = ${_read(response)}; reader.finish(); return value; } }',
       );
+    }
+    for (final method
+        in (object['methods'] as List<Object?>).cast<Map<String, Object?>>()) {
+      final methodName = _identifier(method['name']);
+      final title = '$name${_title(methodName)}';
+      for (final callback
+          in (method['callbacks'] as List<Object?>? ?? const [])
+              .cast<Map<String, Object?>>()) {
+        final index = callback['index'] as int;
+        for (final direction in ['input', 'output']) {
+          final schema = callback[direction] as Map<String, Object?>;
+          final type = _type(schema);
+          final suffix = direction == 'input' ? 'Input' : 'Output';
+          final codecName = _callbackCodecName(title, index, suffix);
+          out.writeln(
+            'final class $codecName implements BinaryCodec<$type> { const $codecName(); @override Uint8List encode($type value) { final writer = BinaryWriter();',
+          );
+          _write(out, schema, 'value', '    ');
+          out.writeln(
+            'return writer.finish(); } @override $type decode(Uint8List bytes) { final reader = BinaryReader(bytes); final value = ${_read(schema)}; reader.finish(); return value; } }',
+          );
+        }
+      }
     }
   }
 
@@ -838,6 +942,16 @@ String renderProtocolMetadata(
   typedHandlers: typedHandlers,
   sourcePath: sourcePath,
 );
+
+Map<String, Object?>? _callbackIn(
+  List<Map<String, Object?>> callbacks,
+  int index,
+) {
+  for (final callback in callbacks) {
+    if (callback['index'] == index) return callback;
+  }
+  return null;
+}
 
 Map<String, Object?>? _callbackAt(Map<String, Object?> route, int index) {
   for (final item in (route['callbacks'] as List<Object?>? ?? const [])) {

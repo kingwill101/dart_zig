@@ -121,12 +121,44 @@ pub fn write(writer: anytype) !void {
             if (comptime @typeInfo(@TypeOf(function)) != .@"fn") continue;
             if (!first_method) try writer.writeAll(",");
             first_method = false;
-            try writer.print("{{\"name\":{f},\"id\":{d},", .{
-                std.json.fmt(decl.name, .{}), dz.objects.route(field.name, decl.name),
+            const streaming = comptime dz.objects.isStreamMethod(@TypeOf(function));
+            if (comptime streaming) {
+                const F = @TypeOf(function);
+                const start = comptime dz.objects.inputStart(F, dz.Context, false);
+                const params = @typeInfo(F).@"fn".params[start..];
+                const borrowed = comptime blk: {
+                    var types: [params.len]type = undefined;
+                    for (&types, params) |*t, param| t.* = param.type.?;
+                    break :blk dz.handlers.hasBorrowedRequest(std.meta.Tuple(&types));
+                };
+                if (borrowed)
+                    @compileError("Stream method requests cannot contain borrowed slices: " ++ field.name ++ "." ++ decl.name);
+            }
+            try writer.print("{{\"name\":{f},\"id\":{d},\"kind\":{f},", .{
+                std.json.fmt(decl.name, .{}), dz.objects.route(field.name, decl.name), std.json.fmt(if (streaming) "stream" else "call", .{}),
             });
             try writeObjectInput(writer, @TypeOf(function), T, false);
-            try writer.writeAll(",\"response\":");
-            try type_dump.writeAt(writer, dz.objects.responseType(@TypeOf(function)), field.name ++ "." ++ decl.name ++ ".response");
+            try writer.writeAll(",\"callbacks\":[");
+            var first_callback = true;
+            const start = comptime dz.objects.inputStart(@TypeOf(function), dz.Context, false);
+            inline for (@typeInfo(@TypeOf(function)).@"fn".params[start..], 0..) |param, param_index| {
+                const PT = param.type.?;
+                if (comptime callbacks.isCallback(PT)) {
+                    if (!first_callback) try writer.writeAll(",");
+                    first_callback = false;
+                    try writer.print("{{\"index\":{d},\"input\":", .{param_index});
+                    try type_dump.writeAt(writer, PT.Input, field.name ++ "." ++ decl.name ++ ".callback.input");
+                    try writer.writeAll(",\"output\":");
+                    try type_dump.writeAt(writer, PT.Output, field.name ++ "." ++ decl.name ++ ".callback.output");
+                    try writer.writeAll("}");
+                }
+            }
+            try writer.writeAll("],\"response\":");
+            if (comptime streaming) {
+                try type_dump.writeAt(writer, callbacks.resultType(@typeInfo(@TypeOf(function)).@"fn".return_type.?).Item, field.name ++ "." ++ decl.name ++ ".item");
+            } else {
+                try type_dump.writeAt(writer, callbacks.resultType(@typeInfo(@TypeOf(function)).@"fn".return_type.?), field.name ++ "." ++ decl.name ++ ".response");
+            }
             try writer.writeAll("}");
         }
         try writer.writeAll("]}");
@@ -144,12 +176,12 @@ fn writeObjectInput(writer: anytype, comptime F: type, comptime T: type, comptim
             if (index != 0) try writer.writeAll(",");
             const name = std.fmt.comptimePrint("arg{d}", .{index});
             try writer.print("{{\"name\":{f},\"type\":", .{std.json.fmt(name, .{})});
-            try type_dump.writeAt(writer, param.type.?, @typeName(T) ++ "." ++ name);
+            try writeInput(writer, param.type.?, @typeName(T) ++ "." ++ name);
             try writer.writeAll("}");
         }
         try writer.writeAll("]}");
     } else if (comptime params.len == 1) {
-        try type_dump.writeAt(writer, params[0].type.?, @typeName(T) ++ ".request");
+        try writeInput(writer, params[0].type.?, @typeName(T) ++ ".request");
     } else {
         try writer.writeAll("{\"kind\":\"empty\"}");
     }

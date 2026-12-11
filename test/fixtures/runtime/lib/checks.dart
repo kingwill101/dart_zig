@@ -653,6 +653,43 @@ Future<void> runObjectChecks() async {
     await firstClose;
     check(await api.liveObjects() == 0, 'close destroys exactly once');
 
+    final deferredCounter = await api.createCounter(10);
+    check(
+      await deferredCounter.plusCallback(5, (value) async => value + 1) == 16,
+      'deferred object method forwards the callback reply',
+    );
+    final releaseReply = Completer<int>();
+    final pendingMethod = deferredCounter.plusCallback(
+      5,
+      (value) => releaseReply.future,
+    );
+    await deferredCounter.close();
+    releaseReply.complete(100);
+    await expectFailure(pendingMethod);
+    check(
+      await api.liveObjects() == 0,
+      'closed deferred object is destroyed once',
+    );
+
+    final streamCounter = await api.createCounter(7);
+    final countdownFuture = streamCounter.countDown(10000000).toList();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await streamCounter.close();
+    final countdown = await countdownFuture;
+    check(
+      countdown.isNotEmpty &&
+          countdown.first == 7 &&
+          countdown.length < 10000000,
+      'object stream ends when the object closes',
+    );
+    final drainedCounter = await api.createCounter(3);
+    check(
+      (await drainedCounter.countDown(3).toList()).toString() ==
+          [3, 2, 1].toString(),
+      'object stream drains its iterator',
+    );
+    await drainedCounter.close();
+
     // Discarding the creation result does not cancel it. Observe completion via
     // a chained future without retaining the wrapper, then verify the bound.
     await api.createCounter(1).then<void>((_) {});

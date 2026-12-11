@@ -30,6 +30,24 @@ const NativeCounter = struct {
         try context.check();
         self.value = a + b;
     }
+    pub fn plusCallback(self: *@This(), context: *dz.Context, delta: i32, callback: dz.Callback(i32, i32)) !dz.Deferred(i32) {
+        return callback.call(context, self.value + delta);
+    }
+    pub fn countDown(self: *@This(), amount: u32) DownCounter {
+        return .{ .value = self.value, .remaining = amount };
+    }
+};
+const DownCounter = struct {
+    pub const Item = i32;
+    value: i32,
+    remaining: u32,
+    pub fn next(self: *@This()) ?i32 {
+        if (self.remaining == 0) return null;
+        self.remaining -= 1;
+        const value = self.value;
+        self.value -= 1;
+        return value;
+    }
 };
 const NativePair = struct {
     a: i32 align(32),
