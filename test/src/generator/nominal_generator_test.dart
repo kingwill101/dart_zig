@@ -84,6 +84,18 @@ pub fn second(value: Alias) Alias { return value; }
     expect(RegExp(r'enum Color\b').allMatches(output), hasLength(1));
   });
 
+  test('generates sealed classes for nonexhaustive enums', () async {
+    final output = await generate('''
+pub const Open = enum(u8) { known = 1, _ };
+pub fn echo(value: Open) Open { return value; }
+''');
+    expect(output, contains('sealed class Open'));
+    expect(output, contains('const factory Open.known() = OpenKnown;'));
+    expect(output, contains('const factory Open.unknown(int value)'));
+    expect(output, contains('final tag => Open.unknown(tag)'));
+    expect(output, contains('writer.u8(value.value)'));
+  });
+
   test('supports optional nominal enum and tagged union fields', () async {
     final output = await generate('''
 pub const Color = enum { red, blue };
@@ -200,13 +212,6 @@ pub fn echo(value: Request) Request { return value; }
       '''
 pub const Wide = enum(u64) { value = 1 };
 pub fn echo(value: Wide) Wide { return value; }
-''',
-    ),
-    (
-      'nonexhaustive enum',
-      '''
-pub const Open = enum(u8) { known, _ };
-pub fn echo(value: Open) Open { return value; }
 ''',
     ),
     (

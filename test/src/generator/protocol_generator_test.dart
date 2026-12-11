@@ -146,7 +146,7 @@ pub const Values = struct {
       'unsupported nested types identify their declaration and field',
       () async {
         final project = await projectFor('''
-pub const Request = struct { child: struct { value: []u8 } };
+pub const Request = struct { child: struct { value: *const u8 } };
 pub fn bad(_: Request) void {}
 ''');
         await expectLater(
@@ -200,28 +200,43 @@ pub fn echo(value: Request) Request { return value; }
       },
     );
 
-    test('rejects optionals without a non-null Dart state', () async {
-      for (final type in ['??u8', '?void', '?dz.protocol.Empty']) {
-        final project = await projectFor('''
+    test(
+      'generates rich Optional states for nested and empty optionals',
+      () async {
+        final cases = <(String, String)>[
+          ('??u8', 'Optional<int?> value'),
+          ('?void', 'Optional<Null> value'),
+          ('?dz.protocol.Empty', 'Optional<Null> value'),
+        ];
+        for (final (type, fragment) in cases) {
+          final project = await projectFor('''
 const dz = @import("dart_zig");
 pub const Request = struct { value: $type };
 pub fn bad(_: Request) void {}
 ''');
-        await expectLater(
-          generate(project),
-          throwsA(
-            isA<ProcessException>().having(
-              (error) => error.message,
-              'message',
-              contains(
-                type == '??u8'
-                    ? 'Nested optional is unsupported'
-                    : 'has no non-null Dart representation',
-              ),
-            ),
-          ),
-        );
-      }
+          await generate(project);
+          final generated = await File(
+            '${project.path}/lib/src/generated/api.g.dart',
+          ).readAsString();
+          expect(generated, contains(fragment), reason: type);
+          expect(generated, contains('.some('), reason: type);
+          expect(generated, contains('value is Some'), reason: type);
+        }
+      },
+    );
+
+    test('generates dynamic slices with count-prefixed elements', () async {
+      final project = await projectFor('''
+pub const Request = struct { values: []const u16, labels: []const []const u8 };
+pub fn echo(value: Request) Request { return value; }
+''');
+      await generate(project);
+      final generated = await File(
+        '${project.path}/lib/src/generated/api.g.dart',
+      ).readAsString();
+      expect(generated, contains('List<int> values'));
+      expect(generated, contains('writer.u32(value.values.length)'));
+      expect(generated, contains('reader.collectionLength()'));
     });
 
     test('invalid signatures identify the handler', () async {

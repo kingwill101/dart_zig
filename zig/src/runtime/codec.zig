@@ -59,7 +59,6 @@ pub const Writer = struct {
                 else => @compileError("Unsupported protocol float width"),
             },
             .@"enum" => |info| {
-                if (!info.is_exhaustive) @compileError("Nonexhaustive protocol enums are unsupported");
                 try self.int(wireIntType(info.tag_type), @intCast(@intFromEnum(input)));
             },
             .@"union" => |info| {
@@ -154,10 +153,13 @@ pub const Reader = struct {
                 else => @compileError("Unsupported protocol float width"),
             },
             .@"enum" => |info| blk: {
-                if (!info.is_exhaustive) @compileError("Nonexhaustive protocol enums are unsupported");
                 const tag_value = try self.int(wireIntType(info.tag_type));
                 inline for (info.fields) |field| {
                     if (tag_value == field.value) break :blk @field(T, field.name);
+                }
+                if (!info.is_exhaustive) {
+                    const tag = std.math.cast(info.tag_type, tag_value) orelse return error.InvalidTag;
+                    break :blk @enumFromInt(tag);
                 }
                 return error.InvalidTag;
             },
@@ -248,6 +250,18 @@ test "slices round-trip with count prefixes and reject forged counts" {
     try std.testing.expectError(error.Truncated, forged.decode([]const u16));
     var no_allocator: Reader = .{ .bytes = &.{ 1, 7, 0 } };
     try std.testing.expectError(error.SliceNeedsAllocator, no_allocator.decode([]const u16));
+}
+
+test "nonexhaustive enum values round-trip unknown tags" {
+    const Open = enum(u8) { known = 1, _ };
+    var writer: Writer = .{ .allocator = std.testing.allocator, .max_bytes = 8 };
+    defer writer.deinit();
+    try writer.encode(@as(Open, @enumFromInt(200)));
+    try std.testing.expectEqualSlices(u8, &.{200}, writer.bytes.items);
+    var reader: Reader = .{ .bytes = writer.bytes.items };
+    const decoded = try reader.decode(Open);
+    try std.testing.expectEqual(@as(u8, 200), @intFromEnum(decoded));
+    try reader.finish();
 }
 
 /// Shared tag-width rule for runtime codecs and generated metadata.

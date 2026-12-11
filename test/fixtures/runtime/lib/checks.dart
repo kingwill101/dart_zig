@@ -78,6 +78,46 @@ Future<void> runPortableChecks({bool checkNativeRetention = false}) async {
           expectedDeepBytes.toString(),
       'native/Wasm preserves nested union values',
     );
+    check(
+      (await api.echoSlice([1, 2, 300])).toString() == [1, 2, 300].toString() &&
+          (await api.echoSlice([])).isEmpty,
+      'dynamic slice round trip',
+    );
+    final labelValues = await api.echoLabels([
+      Uint8List.fromList([9]),
+      Uint8List(0),
+      Uint8List.fromList([7, 8]),
+    ]);
+    check(
+      labelValues.length == 3 &&
+          labelValues[0].single == 9 &&
+          labelValues[1].isEmpty &&
+          labelValues[2].toString() == [7, 8].toString(),
+      'nested slice round trip',
+    );
+    final nestedPresent = await api.echoOptionalStates((
+      nested: const Optional.some(null),
+      empty: const Optional.some(null),
+    ));
+    check(
+      nestedPresent.nested == const Optional<int?>.some(null) &&
+          nestedPresent.empty == const Optional<Null>.some(null),
+      'nested optional distinguishes present null from absent',
+    );
+    final nestedAbsent = await api.echoOptionalStates((
+      nested: const Optional<int?>.none(),
+      empty: const Optional<Null>.none(),
+    ));
+    check(
+      nestedAbsent.nested == const Optional<int?>.none() &&
+          nestedAbsent.empty == const Optional<Null>.none(),
+      'nested optional preserves absent state',
+    );
+    check(
+      (await api.echoOpen(const OpenMode.known())).value == 1 &&
+          (await api.echoOpen(OpenMode.unknown(200))).value == 200,
+      'nonexhaustive enum round-trips unknown tags',
+    );
     for (final probe in [
       (ZigApi.echoColorRoute, [7], 'InvalidTag'),
       (ZigApi.echoChoiceRoute, [0, 0], 'InvalidTag'),

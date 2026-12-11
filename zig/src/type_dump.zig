@@ -19,11 +19,6 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
     if (T == []const u8) return writer.writeAll("{\"kind\":\"bytes\"}");
     switch (@typeInfo(T)) {
         .optional => |info| {
-            if (info.child == void or info.child == wire.Empty or
-                (@typeInfo(info.child) == .@"struct" and @typeInfo(info.child).@"struct".fields.len == 0))
-                @compileError("Optional value at " ++ path ++ " has no non-null Dart representation");
-            if (@typeInfo(info.child) == .optional)
-                @compileError("Nested optional is unsupported at " ++ path);
             try writer.writeAll("{\"kind\":\"optional\",\"type\":");
             try writeAt(writer, info.child, path ++ ".optional");
             try writer.writeAll("}");
@@ -61,16 +56,15 @@ pub fn writeAt(writer: anytype, comptime T: type, comptime path: []const u8) !vo
         },
         .@"enum" => |info| {
             if (info.fields.len == 0) @compileError("Empty enum at " ++ path ++ " is unsupported");
-            if (info.is_exhaustive == false)
-                @compileError("Nonexhaustive enum at " ++ path ++ " is unsupported");
             const name = nominalName(T, path);
             const bits = wireTagBits(info.tag_type, path);
-            try writer.print("{{\"kind\":\"enum\",\"name\":{f},\"identity\":{f},\"qualifiedName\":{f},\"bits\":{d},\"signed\":{s},\"cases\":[", .{
+            try writer.print("{{\"kind\":\"enum\",\"name\":{f},\"identity\":{f},\"qualifiedName\":{f},\"bits\":{d},\"signed\":{s},\"exhaustive\":{s},\"cases\":[", .{
                 std.json.fmt(name, .{}),
                 std.json.fmt(nominalIdentity(T), .{}),
                 std.json.fmt(@typeName(T), .{}),
                 bits,
                 if (@typeInfo(info.tag_type).int.signedness == .signed) "true" else "false",
+                if (info.is_exhaustive) "true" else "false",
             });
             inline for (info.fields, 0..) |field, index| {
                 if (index != 0) try writer.writeAll(",");

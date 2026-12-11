@@ -15,6 +15,7 @@ library;
 export 'src/bridge.dart' if (dart.library.js_interop) 'src/bridge_web.dart';
 export 'src/request.dart';
 export 'src/codec.dart';
+export 'src/optional.dart';
 export 'src/endpoints.dart';
 export 'src/callbacks.dart';
 export 'src/runtime_error.dart';

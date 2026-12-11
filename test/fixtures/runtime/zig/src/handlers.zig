@@ -124,6 +124,24 @@ pub fn echoDeep(value: DeepMessage) DeepMessage {
     return value;
 }
 
+pub const OpenMode = enum(u8) { known = 1, _ };
+pub fn echoOpen(value: OpenMode) OpenMode {
+    return value;
+}
+
+pub fn echoSlice(value: []const u16) []const u16 {
+    return value;
+}
+
+pub fn echoLabels(value: []const []const u8) []const []const u8 {
+    return value;
+}
+
+pub const OptionalStates = struct { nested: ??u8, empty: ?Empty };
+pub fn echoOptionalStates(value: OptionalStates) OptionalStates {
+    return value;
+}
+
 pub fn transform(context: *dz.Context, value: i32, callback: dz.Callback(i32, i32)) !dz.Deferred(i32) {
     return callback.call(context, value);
 }
