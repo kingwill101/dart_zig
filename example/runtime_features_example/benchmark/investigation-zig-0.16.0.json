@@ -1,0 +1,125 @@
+{
+  "environment": {
+    "dart": "3.14.2 (stable) (Tue Dec 1 00:07:37 2026 -0800) on \"linux_x64\"",
+    "zig": "0.16.0",
+    "os": "linux",
+    "dart_vm_product": false,
+    "native_optimization": "ReleaseSafe"
+  },
+  "investigation": {
+    "native_optimization": "ReleaseSafe",
+    "native_zig": "0.16.0",
+    "sustained": [
+      {
+        "mode": "external",
+        "iterations": 80,
+        "window_multiple": 10,
+        "complete_trial": false,
+        "elapsed_us": 10000664,
+        "completed_bytes_per_second": 51.19660054572376,
+        "credit_waits": 2
+      },
+      {
+        "mode": "external",
+        "iterations": 800,
+        "window_multiple": 100,
+        "complete_trial": false,
+        "elapsed_us": 10000879,
+        "completed_bytes_per_second": 51.19549991555742,
+        "credit_waits": 6
+      },
+      {
+        "mode": "poll_owned_view",
+        "iterations": 80,
+        "window_multiple": 10,
+        "complete_trial": true,
+        "elapsed_us": 5306,
+        "completed_bytes_per_second": 964945.3448925745
+      },
+      {
+        "mode": "poll_owned_view",
+        "iterations": 800,
+        "window_multiple": 100,
+        "complete_trial": true,
+        "elapsed_us": 38424,
+        "completed_bytes_per_second": 1332500.5205080158
+      }
+    ],
+    "latency": [
+      {
+        "mode": "external",
+        "iterations": 200,
+        "elapsed_us": 10000869,
+        "latency_us": {
+          "p50": 99,
+          "p95": 123,
+          "p99": 123,
+          "max": 123,
+          "samples": 8
+        }
+      },
+      {
+        "mode": "poll_owned_view",
+        "iterations": 200,
+        "elapsed_us": 7976,
+        "latency_us": {
+          "p50": 3962,
+          "p95": 7613,
+          "p99": 7948,
+          "max": 7955,
+          "samples": 200
+        }
+      }
+    ],
+    "allocation_failure": {
+      "requested_fail_after": 3,
+      "posted": 3,
+      "allocations": 3,
+      "allocation_failures": 1,
+      "acked": 0,
+      "received": 0,
+      "finalized_after_cleanup": 3,
+      "live_allocations_after_cleanup": 0,
+      "live_bytes_after_cleanup": 0,
+      "cleanup_complete": true,
+      "native_zig": "0.16.0",
+      "native_optimization": "ReleaseSafe"
+    },
+    "finalizer_race": {
+      "posted": 64,
+      "acked": 64,
+      "received": 64,
+      "checksums_ok": true,
+      "gc_forced_midway": true,
+      "live_allocations_after_cleanup": 0,
+      "cleanup_complete": true
+    },
+    "credit_modes": {
+      "finalizer_credit": {
+        "completed_within_timeout": false,
+        "received": 8,
+        "elapsed_us": 1503261,
+        "peak_live_bytes": 512,
+        "peak_unacked": 8,
+        "credit_waits": 9,
+        "live_after_cleanup": 0
+      },
+      "ack_credit": {
+        "completed_within_timeout": true,
+        "received": 48,
+        "elapsed_us": 2025,
+        "peak_live_bytes": 3072,
+        "peak_unacked": 8,
+        "credit_waits": 11,
+        "live_after_cleanup": 0
+      }
+    },
+    "recommendation": "Retain the production transport; revisit only with a matched one-way producer and sustained/latency evidence at equal bounds."
+  },
+  "limitations": [
+    "Investigation only; the production transport is unchanged.",
+    "Latency timestamps are receiver-observed receive times from trial start.",
+    "Sustained rows are single measured trials after one warm-up.",
+    "Credit-mode results use in-process probes, not the production session."
+  ]
+}

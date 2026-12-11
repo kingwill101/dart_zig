@@ -54,6 +54,34 @@ Future<void> main(List<String> arguments) async {
       'but PATH selects ${zig.stdout.toString().trim()}; rebuild the native hook output',
     );
   }
+  if (arguments.contains('--investigation')) {
+    final investigation = await _runInvestigation(service.serverUri!);
+    final report = {
+      'environment': {
+        'dart': Platform.version,
+        'zig': zig.stdout.toString().trim(),
+        'os': Platform.operatingSystem,
+        'dart_vm_product': const bool.fromEnvironment('dart.vm.product'),
+        'native_optimization': investigation['native_optimization'],
+      },
+      'investigation': investigation,
+      'limitations': [
+        'Investigation only; the production transport is unchanged.',
+        'Latency timestamps are receiver-observed receive times from trial start.',
+        'Sustained rows are single measured trials after one warm-up.',
+        'Credit-mode results use in-process probes, not the production session.',
+      ],
+    };
+    final json = const JsonEncoder.withIndent('  ').convert(report);
+    final path = _option(arguments, '--output');
+    if (path != null) {
+      await File(path).writeAsString('$json\n');
+      stdout.writeln('Wrote investigation report to $path');
+    } else {
+      stdout.writeln(json);
+    }
+    return;
+  }
   final retention = await _retentionCheck(service.serverUri!);
   final rows = <Map<String, Object?>>[];
   for (final size in sizes) {
@@ -261,6 +289,8 @@ Future<void> _receiver(List<Object> args) async {
   final expected = _checksum(
     List<int>.generate(size, (i) => (i * 31 + 17) & 255),
   );
+  final recordLatency = config['record_latency'] == true;
+  final latencies = <int>[];
   var consumed = 0;
   final watch = Stopwatch();
   void consume(Uint8List bytes) {
@@ -268,6 +298,7 @@ Future<void> _receiver(List<Object> args) async {
       throw StateError('Payload checksum mismatch');
     }
     consumed++;
+    if (recordLatency) latencies.add(watch.elapsedMicroseconds);
   }
 
   Map<String, Object?> report(String status, [Object? error]) => {
@@ -277,6 +308,8 @@ Future<void> _receiver(List<Object> args) async {
     'completed_bytes_per_second':
         consumed * size * 1000000 / math.max(1, watch.elapsedMicroseconds),
     'complete_trial': consumed == count && status == 'ok',
+    if (recordLatency && latencies.isNotEmpty)
+      'latency_us': _percentiles(latencies),
     if (error != null) 'error': '$error',
   };
 
@@ -384,7 +417,7 @@ Future<void> _receiver(List<Object> args) async {
   Isolate.exit(parent, row);
 }
 
-Future<Map<String, Object>> _closedPortCheck() async {
+Future<Map<String, Object?>> _closedPortCheck() async {
   final port = ReceivePort();
   final id = port.sendPort.nativePort;
   port.close();
@@ -442,7 +475,7 @@ Future<Map<String, Object?>> _retentionCheck(Uri service) async {
   };
 }
 
-Future<Map<String, Object>> _holdDataAcrossShutdown() async {
+Future<Map<String, Object?>> _holdDataAcrossShutdown() async {
   final port = ReceivePort();
   final iterator = StreamIterator<Object?>(port);
   // Byte cap is deliberately stricter than the message window.
@@ -513,6 +546,303 @@ Future<void> _collect(Uri server) async {
   }
 }
 
+/// Item-6 investigation: sustained load, latency percentiles, allocation
+/// failure injection, the pre-return finalizer race, and ack-credit versus
+/// finalizer-credit admission. Investigation only; no transport change.
+Future<Map<String, Object?>> _runInvestigation(Uri service) async {
+  final allocationFailure = await _allocFailureCheck(service);
+  final finalizerRace = await _finalizerRaceCheck(service);
+  final creditModes = await _creditModeCheck(service);
+
+  Future<Map<String, Object?>> measuredTrial(Map<String, Object> config) async {
+    Map<String, Object?>? kept;
+    for (var trial = -1; trial < 1; trial++) {
+      final row = await _runTrial(config, service);
+      if (row['cleanup_complete'] != true || row['status'] == 'error') {
+        throw StateError('Investigation trial failed: ${jsonEncode(row)}');
+      }
+      kept = row;
+    }
+    return kept!;
+  }
+
+  final sustained = <Map<String, Object?>>[];
+  for (final mode in ['external', 'poll_owned_view']) {
+    for (final iterations in [80, 800]) {
+      final row = await measuredTrial({
+        'mode': mode,
+        'size': 64,
+        'iterations': iterations,
+        'window': 8,
+        'byte_cap': 8 * 1024 * 1024,
+        'timeout_ms': 10000,
+      });
+      sustained.add({
+        'mode': mode,
+        'iterations': iterations,
+        'window_multiple': iterations ~/ 8,
+        'complete_trial': row['complete_trial'],
+        'elapsed_us': row['elapsed_us'],
+        'completed_bytes_per_second': row['completed_bytes_per_second'],
+        if (row['external_after_cleanup'] case final Map stats)
+          'credit_waits': stats['credit_waits'],
+      });
+    }
+  }
+
+  final latency = <Map<String, Object?>>[];
+  for (final mode in ['external', 'poll_owned_view']) {
+    final row = await measuredTrial({
+      'mode': mode,
+      'size': 64,
+      'iterations': 200,
+      'window': 8,
+      'byte_cap': 8 * 1024 * 1024,
+      'timeout_ms': 10000,
+      'record_latency': true,
+    });
+    latency.add({
+      'mode': mode,
+      'iterations': 200,
+      'elapsed_us': row['elapsed_us'],
+      'latency_us': row['latency_us'],
+    });
+  }
+
+  return {
+    'native_optimization': allocationFailure['native_optimization'],
+    'native_zig': allocationFailure['native_zig'],
+    'sustained': sustained,
+    'latency': latency,
+    'allocation_failure': allocationFailure,
+    'finalizer_race': finalizerRace,
+    'credit_modes': creditModes,
+    'recommendation':
+        'Retain the production transport; revisit only with a matched '
+        'one-way producer and sustained/latency evidence at equal bounds.',
+  };
+}
+
+Future<void> _drainProbe(Uri service, Pointer<Void> probe) async {
+  var rounds = 0;
+  while (native.probeStat(probe, 3) != 0 && rounds < 8) {
+    await _collect(service);
+    rounds++;
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+  }
+}
+
+Future<Map<String, Object?>> _allocFailureCheck(Uri service) async {
+  final port = ReceivePort();
+  var received = 0;
+  Pointer<Void>? probe;
+  port.listen((Object? message) {
+    received++;
+    final current = probe;
+    if (current != null) native.acknowledgeProbe(current);
+  });
+  try {
+    final created = native.createProbe(
+      port.sendPort.nativePort,
+      64,
+      32,
+      4,
+      8 * 1024 * 1024,
+    );
+    if (created.address == 0) throw StateError('Probe creation failed');
+    probe = created;
+    await _waitUntil(
+      () => native.probeStat(created, 11) != 0,
+      const Duration(seconds: 5),
+    );
+    native.failAfterProbe(created, 3);
+    if (native.startProbe(created) != 0) {
+      throw StateError('Cannot start producer');
+    }
+    await _waitUntil(
+      () => native.probeStat(created, 9) != 0,
+      const Duration(seconds: 5),
+    );
+    final before = native.probeStats(created);
+    native.stopProbe(created);
+    port.close();
+    await _drainProbe(service, created);
+    final after = native.probeStats(created);
+    final result = {
+      'requested_fail_after': 3,
+      'posted': before['posted'],
+      'allocations': before['allocations'],
+      'allocation_failures': before['allocation_failures'],
+      'acked': before['acked'],
+      'received': received,
+      'finalized_after_cleanup': after['finalized'],
+      'live_allocations_after_cleanup': after['live_allocations'],
+      'live_bytes_after_cleanup': after['live_bytes'],
+      'cleanup_complete': after['live_allocations'] == 0,
+      'native_zig': after['native_zig'],
+      'native_optimization': after['native_optimization'],
+    };
+    if (result['allocations'] != 3 ||
+        result['allocation_failures'] != 1 ||
+        result['posted'] != 3 ||
+        result['cleanup_complete'] != true) {
+      throw StateError('Allocation-failure invariant failed: $result');
+    }
+    return result;
+  } finally {
+    if (probe != null) native.destroyProbe(probe);
+    port.close();
+  }
+}
+
+Future<Map<String, Object?>> _finalizerRaceCheck(Uri service) async {
+  final port = ReceivePort();
+  var received = 0;
+  var checksumsOk = true;
+  var gcForced = false;
+  Pointer<Void>? probe;
+  final expected = _checksum(
+    List<int>.generate(64, (i) => (i * 31 + 17) & 255),
+  );
+  port.listen((Object? message) async {
+    try {
+      final bytes = message as Uint8List;
+      if (bytes.length != 64 || _checksum(bytes) != expected) {
+        checksumsOk = false;
+      }
+      received++;
+      final current = probe;
+      if (current != null) native.acknowledgeProbe(current);
+      if (received == 32 && !gcForced) {
+        gcForced = true;
+        await _collect(service);
+        await _collect(service);
+      }
+    } catch (error) {
+      checksumsOk = false;
+      stderr.writeln('Finalizer-race listener error: $error');
+    }
+  });
+  try {
+    final created = native.createProbe(
+      port.sendPort.nativePort,
+      64,
+      64,
+      64,
+      8 * 1024 * 1024,
+    );
+    if (created.address == 0) throw StateError('Probe creation failed');
+    probe = created;
+    await _waitUntil(
+      () => native.probeStat(created, 11) != 0,
+      const Duration(seconds: 5),
+    );
+    if (native.startProbe(created) != 0) {
+      throw StateError('Cannot start producer');
+    }
+    await _waitUntil(() => received == 64, const Duration(seconds: 10));
+    final before = native.probeStats(created);
+    native.stopProbe(created);
+    port.close();
+    await _drainProbe(service, created);
+    final after = native.probeStats(created);
+    final result = {
+      'posted': before['posted'],
+      'acked': before['acked'],
+      'received': received,
+      'checksums_ok': checksumsOk,
+      'gc_forced_midway': gcForced,
+      'live_allocations_after_cleanup': after['live_allocations'],
+      'cleanup_complete': after['live_allocations'] == 0,
+    };
+    if (result['posted'] != 64 ||
+        result['checksums_ok'] != true ||
+        result['cleanup_complete'] != true) {
+      throw StateError('Finalizer-race invariant failed: $result');
+    }
+    return result;
+  } finally {
+    if (probe != null) native.destroyProbe(probe);
+    port.close();
+  }
+}
+
+Future<Map<String, Object?>> _creditModeCheck(Uri service) async {
+  Future<Map<String, Object?>> runMode(int creditMode) async {
+    final port = ReceivePort();
+    final retained = <Uint8List>[];
+    Pointer<Void>? probe;
+    port.listen((Object? message) {
+      retained.add(message as Uint8List);
+      final current = probe;
+      if (current != null) native.acknowledgeProbe(current);
+    });
+    try {
+      final created = native.createProbe(
+        port.sendPort.nativePort,
+        64,
+        48,
+        8,
+        8 * 1024 * 1024,
+      );
+      if (created.address == 0) throw StateError('Probe creation failed');
+      probe = created;
+      await _waitUntil(
+        () => native.probeStat(created, 11) != 0,
+        const Duration(seconds: 5),
+      );
+      if (native.creditModeProbe(created, creditMode) != 0) {
+        throw StateError('Invalid credit mode');
+      }
+      final watch = Stopwatch()..start();
+      if (native.startProbe(created) != 0) {
+        throw StateError('Cannot start producer');
+      }
+      var completed = true;
+      try {
+        await _waitUntil(
+          () => retained.length == 48,
+          const Duration(milliseconds: 1500),
+        );
+      } on TimeoutException {
+        completed = false;
+      }
+      watch.stop();
+      final receivedCount = retained.length;
+      final during = native.probeStats(created);
+      native.stopProbe(created);
+      retained.clear();
+      port.close();
+      await _drainProbe(service, created);
+      final after = native.probeStats(created);
+      return {
+        'completed_within_timeout': completed,
+        'received': receivedCount,
+        'elapsed_us': watch.elapsedMicroseconds,
+        'peak_live_bytes': during['peak_live_bytes'],
+        'peak_unacked': during['peak_unacked'],
+        'credit_waits': during['credit_waits'],
+        'live_after_cleanup': after['live_allocations'],
+      };
+    } finally {
+      if (probe != null) native.destroyProbe(probe);
+      port.close();
+    }
+  }
+
+  final finalizerCredit = await runMode(0);
+  final ackCredit = await runMode(1);
+  if (finalizerCredit['completed_within_timeout'] != false ||
+      ackCredit['completed_within_timeout'] != true ||
+      (ackCredit['peak_live_bytes'] as int) <= 8 * 64) {
+    throw StateError(
+      'Credit-mode invariant failed: '
+      'finalizer=$finalizerCredit ack=$ackCredit',
+    );
+  }
+  return {'finalizer_credit': finalizerCredit, 'ack_credit': ackCredit};
+}
+
 Future<void> _waitUntil(bool Function() ready, Duration timeout) async {
   final watch = Stopwatch()..start();
   while (!ready()) {
@@ -534,6 +864,20 @@ String? _option(List<String> args, String flag) {
   if (index < 0) return null;
   if (index + 1 == args.length) throw ArgumentError('Missing value for $flag');
   return args[index + 1];
+}
+
+Map<String, int> _percentiles(List<int> values) {
+  final sorted = [...values]..sort();
+  int at(double p) =>
+      sorted[math.min(sorted.length, math.max(1, (p * sorted.length).ceil())) -
+          1];
+  return {
+    'p50': at(0.5),
+    'p95': at(0.95),
+    'p99': at(0.99),
+    'max': sorted.last,
+    'samples': sorted.length,
+  };
 }
 
 int _checksum(List<int> bytes) {

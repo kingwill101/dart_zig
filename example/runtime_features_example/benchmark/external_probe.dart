@@ -41,6 +41,18 @@ external int startProbe(Pointer<Void> probe);
 @Native<Void Function(Pointer<Void>)>(symbol: 'dz_bench_ack', assetId: _asset)
 external void acknowledgeProbe(Pointer<Void> probe);
 
+@Native<Void Function(Pointer<Void>, Uint64)>(
+  symbol: 'dz_bench_fail_after',
+  assetId: _asset,
+)
+external void failAfterProbe(Pointer<Void> probe, int limit);
+
+@Native<Uint8 Function(Pointer<Void>, Uint32)>(
+  symbol: 'dz_bench_credit_mode',
+  assetId: _asset,
+)
+external int creditModeProbe(Pointer<Void> probe, int mode);
+
 @Native<Void Function(Pointer<Void>)>(symbol: 'dz_bench_stop', assetId: _asset)
 external void stopProbe(Pointer<Void> probe);
 
@@ -71,10 +83,10 @@ external int liveProbeStates();
 )
 external int _snapshot(Pointer<Void> probe, Pointer<Uint64> output, int length);
 
-Map<String, Object> probeStats(Pointer<Void> probe) {
-  final values = calloc<Uint64>(17);
+Map<String, Object?> probeStats(Pointer<Void> probe) {
+  final values = calloc<Uint64>(19);
   try {
-    if (_snapshot(probe, values, 17) != 0) {
+    if (_snapshot(probe, values, 19) != 0) {
       throw StateError('Invalid snapshot ABI');
     }
     return {
@@ -90,6 +102,8 @@ Map<String, Object> probeStats(Pointer<Void> probe) {
       'producer_done': values[9] != 0,
       'allocations': values[10],
       'allocation_failures': values[12],
+      'fail_after': values[17] < 0 ? null : values[17],
+      'credit_mode': values[18],
       'native_zig': '${values[14]}.${values[15]}.${values[16]}',
       'native_optimization': const [
         'Debug',

@@ -88,10 +88,11 @@ detached control state. Cleanup that fails to converge fails the command rather
 than being reported as zero live allocations.
 
 Do not unload the native library while callbacks can remain. The native asset
-stays loaded for this process. Allocation failure injection, forced scheduling
-of the pre-return finalizer race, cross-platform measurements, and an equivalent
-one-way polling producer remain follow-ups. These results cannot justify a
-production transport switch on their own.
+stays loaded for this process. Allocation-failure injection and the
+pre-return finalizer race are covered by the investigation below (Zig 0.16.0,
+Linux). Cross-platform measurements and an equivalent one-way polling
+producer remain follow-ups. These results cannot justify a production
+transport switch on their own.
 
 ## Recorded observations
 
@@ -130,3 +131,54 @@ finalizer-bound resident storage must not be treated as equivalent.
 external-data design would first need a usable memory/admission policy that does
 not require forced GC, plus a matched one-way producer experiment and broader
 latency/platform measurements.
+
+## Item 6 investigation (Zig 0.16.0, Linux x64)
+
+Run with:
+
+```sh
+dart --enable-vm-service=0 run benchmark/external_typed_data.dart \
+  --investigation --output build/investigation-zig-0.16.0.json
+```
+
+`investigation-zig-0.16.0.json` records the outcomes. Investigation only;
+the production transport is unchanged.
+
+**Sustained load fails for external delivery.** At 64-byte payloads with
+window 8, `poll_owned_view` completed 80 messages in about 5 ms and 800 in
+about 38 ms. External delivery timed out at 10 s on both, having consumed
+only its first window. The receiver drops each buffer after its checksum, so
+references are not retained; the stall is the receiver isolate not running a
+GC that would finalize those buffers and free allocation credit. This is the
+bounded-burst caveat from the earlier report, now with a direct failure.
+
+**Latency percentiles are therefore only partial for external.** In a
+200-message run, external delivery produced 8 samples (one window; p50 about
+99 µs) before stalling. `poll_owned_view` produced all 200 (p50 about 4 ms,
+p95 about 8 ms, including wave scheduling). No external latency advantage can
+be claimed from a single window.
+
+**Allocation-failure injection is clean.** With failure armed after 3
+successful allocations, the producer stopped with exactly 3 posts and 1
+recorded failure. Cleanup finalized all 3 allocations with zero live bytes:
+no leak and no crash.
+
+**The pre-return finalizer race check passes.** Sixty-four messages were
+consumed with correct checksums while forced GC ran midway; posted, acked,
+and received counts all reached 64 and cleanup left nothing live.
+
+**Credit policy comparison.** With the consumer acknowledging immediately
+but retaining every buffer, finalizer-charged credit stalled at the window
+(8 received, 512 peak bytes, timed out). Ack-charged credit completed all 48
+messages in about 2 ms but peaked at 3072 live bytes — six times the window's
+payload bytes — because retained buffers stay charged only against the byte
+cap. Under a tight byte cap, ack credit would stall on bytes instead.
+Neither policy alone bounds both messages and resident memory without
+finalizers running.
+
+**Decision:** the criteria for revisiting the transport are not met.
+Sustained external delivery does not complete without GC luck, and the
+ack-credit variant trades that stall for unbounded-by-window resident
+memory. Gaps remain: this investigation ran only on Linux with Zig 0.16.0,
+and there is still no matched one-way polling producer (the poll rows are
+request/reply waves). Retain the production wake/poll transport.

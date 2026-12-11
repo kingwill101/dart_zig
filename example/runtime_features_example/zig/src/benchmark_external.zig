@@ -96,6 +96,8 @@ const State = struct {
     credit_waits: u64 = 0,
     successful_allocations: u64 = 0,
     allocation_failures: u64 = 0,
+    fail_after: u64 = std.math.maxInt(u64),
+    credit_mode: u8 = 0,
 
     fn retainLocked(self: *State) void {
         self.refs += 1;
@@ -143,7 +145,7 @@ const State = struct {
             self.mutex.lock();
             while (!self.stopped and sent < self.count and
                 (self.posted - self.acked >= self.window or
-                    self.live_allocations >= self.window or
+                    (self.credit_mode == 0 and self.live_allocations >= self.window) or
                     self.live_bytes > self.byte_cap - self.size))
             {
                 // Allocations remain charged until their finalizers run, not
@@ -155,6 +157,13 @@ const State = struct {
                 self.mutex.lock();
             }
             if (self.stopped or sent == self.count) {
+                self.mutex.unlock();
+                break;
+            }
+            if (self.successful_allocations >= self.fail_after) {
+                self.allocation_failures += 1;
+                self.stopped = true;
+                self.changed.signal();
                 self.mutex.unlock();
                 break;
             }
@@ -273,6 +282,25 @@ export fn dz_bench_start(state: *State) u8 {
     return 0;
 }
 
+/// Arms allocation-failure injection: payload allocations fail once this
+/// many have succeeded. `maxInt(u64)` disables injection.
+export fn dz_bench_fail_after(state: *State, limit: u64) void {
+    state.mutex.lock();
+    defer state.mutex.unlock();
+    state.fail_after = limit;
+}
+
+/// Selects the allocation-credit policy: 0 charges live allocations until
+/// their finalizers run (default); 1 charges only unacked messages, leaving
+/// the byte cap as the sole finalizer-bound limit.
+export fn dz_bench_credit_mode(state: *State, mode: u32) u8 {
+    if (mode > 1) return 1;
+    state.mutex.lock();
+    defer state.mutex.unlock();
+    state.credit_mode = @intCast(mode);
+    return 0;
+}
+
 export fn dz_bench_ack(state: *State) void {
     state.mutex.lock();
     if (state.acked < state.posted) state.acked += 1;
@@ -305,10 +333,10 @@ export fn dz_bench_stat(state: *State, index: u32) u64 {
 }
 
 export fn dz_bench_snapshot(state: *State, output: [*]u64, length: usize) u8 {
-    if (length != 17) return 1;
+    if (length != 19) return 1;
     state.mutex.lock();
     defer state.mutex.unlock();
-    for (0..17) |index| output[index] = statLocked(state, @intCast(index));
+    for (0..19) |index| output[index] = statLocked(state, @intCast(index));
     return 0;
 }
 
@@ -336,6 +364,8 @@ fn statLocked(state: *State, index: u32) u64 {
         14 => builtin.zig_version.major,
         15 => builtin.zig_version.minor,
         16 => builtin.zig_version.patch,
+        17 => state.fail_after,
+        18 => state.credit_mode,
         else => 0,
     };
 }
