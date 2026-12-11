@@ -71,8 +71,7 @@ flutter run -d chrome
 
 ## Custom host producers
 
-**Unreleased:** retained Zig event senders work on Web without introducing
-native threads. If a custom host calls a Wasm export that emits events outside
+Retained Zig event senders work on Web without introducing native threads. If a custom host calls a Wasm export that emits events outside
 the normal generated session API, call `WebTransport.notifyWork()` afterward:
 
 ```dart

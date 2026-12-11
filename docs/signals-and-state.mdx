@@ -47,8 +47,6 @@ overflow errors are forwarded by `.values` just as by `.stream`.
 
 ## Emit after the handler returns
 
-**Unreleased:** owned event senders are available in the repository, not alpha.3.
-
 `context.emit(...)` borrows the current invocation. Acquire an owned sender
 when an application-owned producer needs to emit later:
 

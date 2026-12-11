@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.1.0-alpha.4
+
 - Fail early in generated/example build hooks and binding generation when PATH
   selects an unsupported Zig version, with supported-version guidance.
 - Add an opt-in native external typed-data benchmark with recorded bounded-burst

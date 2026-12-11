@@ -44,8 +44,8 @@ is not supported. If you use [ZVM](https://github.com/tristanisham/zvm), select
 `0.16.0` and ensure its compiler directory appears before your system Zig in
 `PATH`.
 
-**Unreleased:** generation and new build hooks check the selected Zig version
-before building. For an existing custom hook, import
+Generation and new build hooks check the selected Zig version before
+building. For an existing custom hook, import
 `package:dart_zig/build.dart` and call `await checkZigVersion()` before
 `ZigBuilder.run`. Existing application hooks are not rewritten automatically.
 
@@ -100,7 +100,7 @@ named-field Dart records. After changing the interface, regenerate:
 dart run dart_zig:dart_zig generate
 ```
 
-**Unreleased message types:** optional fields (`?T`) become nullable Dart values when `T` has a non-null
+Optional fields (`?T`) become nullable Dart values when `T` has a non-null
 representation; fixed Zig arrays (`[N]T`) become fixed-length Dart lists. The
 optional presence byte is validated as `0` or `1`, and array writes require
 exactly `N` elements. Exhaustive named Zig enums and tagged unions are generated

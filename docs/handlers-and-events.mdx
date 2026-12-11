@@ -81,8 +81,8 @@ functions are not supported.
 
 ## Enums and tagged unions
 
-**Unreleased:** named exhaustive enums become Dart enums. Named tagged unions
-become sealed Dart classes with typed variants:
+Named exhaustive enums become Dart enums. Named tagged unions become sealed
+Dart classes with typed variants:
 
 ```zig
 pub const Color = enum(u8) { red = 1, blue = 7 };
@@ -151,8 +151,8 @@ run handlers concurrently, so synchronize shared mutable application state.
 
 ## Session-owned native objects
 
-**Unreleased:** declare an object table alongside ordinary handlers. The SDK
-generates factories, methods, codecs, and lifetime routing on native and Wasm:
+Declare an object table alongside ordinary handlers. The SDK generates
+factories, methods, codecs, and lifetime routing on native and Wasm:
 
 ```zig
 pub const objects = .{ .Counter = Counter };
