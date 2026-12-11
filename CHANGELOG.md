@@ -1,5 +1,7 @@
 ## Unreleased
 
+## 0.1.0-alpha.4
+
 - Generate dynamic `[]const T` slices as Dart lists, nested optionals and
   optionals of empty values as the sealed `Optional<T>`, and nonexhaustive
   Zig enums as sealed classes with an `Unknown(value)` variant that
@@ -12,8 +14,6 @@
   the production wake-and-poll transport stays unchanged.
 - Add an experimental build_runner Wasm asset builder and a webdev consumer
   example, with tracked Zig/SDK inputs and cached Wasm outputs.
-
-## 0.1.0-alpha.4
 
 - Fail early in generated/example build hooks and binding generation when PATH
   selects an unsupported Zig version, with supported-version guidance.
