@@ -44,6 +44,11 @@ is not supported. If you use [ZVM](https://github.com/tristanisham/zvm), select
 `0.16.0` and ensure its compiler directory appears before your system Zig in
 `PATH`.
 
+**Unreleased:** generation and new build hooks check the selected Zig version
+before building. For an existing custom hook, import
+`package:dart_zig/build.dart` and call `await checkZigVersion()` before
+`ZigBuilder.run`. Existing application hooks are not rewritten automatically.
+
 ### 1. Install and initialize
 
 Start in a Dart package, or create one:

@@ -3,6 +3,8 @@ import 'dart:isolate';
 
 import 'src/generator/api_source.dart';
 
+export 'src/zig_version.dart' show checkZigVersion;
+
 /// Refreshes the Zig sources used by an initialized dart_zig project.
 ///
 /// Only the package's public build inputs are copied; pub caches and build

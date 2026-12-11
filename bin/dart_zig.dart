@@ -16,6 +16,9 @@ Future<void> main(List<String> arguments) async {
   } on FormatException catch (error) {
     stderr.writeln(error.message);
     exitCode = 65;
+  } on StateError catch (error) {
+    stderr.writeln(error.message);
+    exitCode = 1;
   }
 }
 
@@ -29,6 +32,7 @@ Future<void> _run(List<String> arguments) async {
 
   final project = Directory.current.absolute;
   configuredHandlerSource(project); // Validate configuration before writing.
+  await checkZigVersion();
   final name = _packageName(project);
   const rootSource = 'src/exports.zig';
   final ffiOutput = name == 'dart_zig'

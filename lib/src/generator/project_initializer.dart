@@ -165,6 +165,7 @@ import 'package:native_toolchain_zig/native_toolchain_zig.dart';
 Future<void> main(List<String> args) async {
   await build(args, (input, output) async {
     output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));
+    await checkZigVersion();
     await prepareZigSources(
       project: Directory.fromUri(input.packageRoot),
     );

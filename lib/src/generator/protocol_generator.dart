@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'api_source.dart';
+import '../zig_version.dart';
 
 /// Generates typed endpoints from Zig handlers or explicit route declarations.
 Future<void> generateProtocol({
@@ -17,19 +18,8 @@ Future<void> generateProtocol({
       ? 'lib/src/generated/api.g.dart'
       : 'lib/src/generated/protocol.g.dart';
 
-  final version = await Process.run('zig', ['version']);
-  if (version.exitCode != 0) {
-    throw ProcessException(
-      'zig',
-      ['version'],
-      '${version.stderr}',
-      version.exitCode,
-    );
-  }
-  final minor = int.parse('${version.stdout}'.trim().split('.')[1]);
-  if (minor != 15 && minor != 16) {
-    throw StateError('Protocol generation supports Zig 0.15 and 0.16');
-  }
+  final version = await checkZigVersion();
+  final minor = version.split('.')[1];
   final dump =
       '${sharedZigDir.path}/src/${typedHandlers ? 'handler' : 'protocol'}_dump_0$minor.zig';
   final arguments = [

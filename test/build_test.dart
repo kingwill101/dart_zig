@@ -19,6 +19,11 @@ void main() {
       expect(hook, contains("import 'dart:io';"));
       expect(hook, contains("import 'package:dart_zig/build.dart';"));
       expect(hook, contains('Directory.fromUri(input.packageRoot)'));
+      expect(hook.indexOf('await checkZigVersion();'), greaterThanOrEqualTo(0));
+      expect(
+        hook.indexOf('await checkZigVersion();'),
+        lessThan(hook.indexOf('await prepareZigSources(')),
+      );
       expect(
         hook.indexOf('await prepareZigSources('),
         lessThan(hook.indexOf('await ZigBuilder(')),
