@@ -1,5 +1,3 @@
-## Unreleased
-
 ## 0.1.0-alpha.4
 
 - Generate dynamic `[]const T` slices as Dart lists, nested optionals and
