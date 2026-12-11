@@ -23,3 +23,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - path: assets/typed_signal_flutter_example.wasm.asset
+      platforms: [web]
+      transformers:
+        - package: dart_zig
+          args: ['--name=typed_signal_flutter_example']

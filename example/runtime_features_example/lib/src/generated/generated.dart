@@ -3,11 +3,9 @@
 library;
 
 import 'dart:typed_data';
-
 import 'package:dart_zig/dart_zig.dart' as dz;
 
 export 'package:dart_zig/dart_zig.dart' hide initializeZig;
-
 export 'session.g.dart' show createSession;
 
 /// Initializes this package's WebAssembly module on Web.

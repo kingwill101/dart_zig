@@ -4,7 +4,7 @@
     .version = "0.1.0",
     .minimum_zig_version = "0.15.2",
     .dependencies = .{
-        .dart_zig = .{ .path = "../../../zig" },
+        .dart_zig = .{ .path = "../.dart_tool/dart_zig/zig" },
     },
     .paths = .{ "build.zig", "build.zig.zon", "src" },
 }

@@ -1,11 +1,25 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:typed_signal_flutter_example/src/generated/generated.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initializeZig();
+  if (kIsWeb) {
+    final wasm = await rootBundle.load(
+      'assets/typed_signal_flutter_example.wasm.asset',
+    );
+    await initializeZig(
+      wasmBytes: wasm.buffer.asUint8List(
+        wasm.offsetInBytes,
+        wasm.lengthInBytes,
+      ),
+    );
+  } else {
+    await initializeZig();
+  }
   runApp(const MaterialApp(home: MessagePage()));
 }
 

@@ -12,6 +12,6 @@ pub const events = dz.events.define(.{
 pub fn publish(context: *dz.Context, number: i32) !void {
     try context.emit(events.myMessage, MyMessage{
         .currentNumber = number,
-        .otherBool = @mod(number, 2) != 0,
+        .otherBool = @import("value.zig").otherBool(number),
     });
 }

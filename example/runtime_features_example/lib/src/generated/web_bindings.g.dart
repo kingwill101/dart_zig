@@ -5,4 +5,7 @@ import 'package:dart_zig/dart_zig.dart' as dz;
 dz.NativeSession createSession({
   dz.SessionOptions options = const dz.SessionOptions(),
   dz.DiagnosticSink? onDiagnostic,
-}) => dz.NativeSession(options: options, onDiagnostic: onDiagnostic);
+}) => dz.NativeSession(
+  options: options,
+  onDiagnostic: onDiagnostic,
+);
