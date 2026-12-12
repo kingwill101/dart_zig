@@ -1,3 +1,17 @@
+## 0.1.0
+
+- First stable 0.1.0 release, promoting `0.1.0-alpha.4`.
+- Typed asynchronous Zig calls, streams, signals, and Dart callbacks from one
+  generated API, with generated message types covering scalars, text, bytes,
+  dynamic slices, fixed arrays, records, optionals (including the sealed
+  `Optional<T>`), exhaustive and nonexhaustive enums, and tagged unions.
+- Session-owned native objects with generated factories, methods, and disposal,
+  including deferred (callback-based) and streaming methods and native-object
+  references (`dz.ObjectRef(T)`) in generated messages.
+- The same Zig handlers run natively and as WebAssembly in Dart and Flutter,
+  with explicit ownership for buffers, attachments, and native results.
+- Rewritten README with a table of contents, quick start, and platform guides.
+
 ## 0.1.0-alpha.4
 
 - Generate dynamic `[]const T` slices as Dart lists, nested optionals and
