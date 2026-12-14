@@ -1,3 +1,22 @@
+## 0.2.0
+
+- Build native assets for Android. The shared Zig build resolves the NDK from
+  `-Dndk`, `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `NDK_HOME`, `ANDROID_HOME`,
+  `ANDROID_SDK_ROOT`, the project's `android/local.properties`, or the default
+  SDK location, and generates the libc stub Zig needs from the NDK sysroot.
+  Applications receive it through the `dart_zig` dependency's build, so
+  consumer build scripts only call `library.setLibCFile(...)`.
+- Support the Android `arm64-v8a`, `armeabi-v7a`, and `x86_64` targets. A fresh
+  Flutter project built, installed, and ran its generated handler on an
+  Android device with both 64-bit and 32-bit ARM libraries.
+- Use 32-bit statistic counters on targets without 64-bit atomics, such as
+  baseline 32-bit ARM.
+- Refresh managed `zig/build.zig` from the installed package during
+  `generate` and the build hook, alongside the managed API source selector.
+  Builds without the managed marker are left untouched.
+- Resolve the Android NDK in the build hook from the same sources as the Zig
+  build, and accept `ANDROID_NDK_ROOT` and `NDK_HOME`.
+
 ## 0.1.0
 
 - First stable 0.1.0 release, promoting `0.1.0-alpha.4`.

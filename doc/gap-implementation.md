@@ -47,7 +47,8 @@ performance.
 
 - Browser UI execution and browser-specific CSP/CORS behavior need a browser host.
 - Windows/macOS/mobile runtime behavior needs the actual target or device.
-- Android requires an NDK/toolchain setup; iOS distribution requires Apple tooling.
+- Android builds require an NDK (located automatically when the Android SDK
+  is installed); iOS distribution requires Apple tooling.
 - Worker-hosted Wasm, automatic arbitrary-function inference,
   and framework-specific lifecycle adapters are extensions, not current features.
 - Review API stability and add a dedicated automated regression suite before a

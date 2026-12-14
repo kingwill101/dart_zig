@@ -1,8 +1,11 @@
 const std = @import("std");
+const android_stub = @import("src/android_stub.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const android_ndk = b.option([]const u8, "ndk", "Path to the Android NDK");
+    const android_api = b.option(u32, "android-api", "Target Android API level");
 
     const module = b.addModule("dart_zig", .{
         .root_source_file = b.path("src/root.zig"),
@@ -16,6 +19,9 @@ pub fn build(b: *std.Build) void {
 
     // Compile the reusable runtime itself without inventing an application.
     const core_object = b.addObject(.{ .name = "dart_zig_core", .root_module = module });
+    const android_stub_file = android_stub.libcStub(b, target, android_ndk, android_api);
+    core_object.setLibCFile(android_stub_file);
+    if (android_stub_file != null) b.libc_file = "../.dart_tool/dart_zig/zig/android-libc.stub";
     b.getInstallStep().dependOn(&core_object.step);
 
     // Applications use the same public runtime module with a different root

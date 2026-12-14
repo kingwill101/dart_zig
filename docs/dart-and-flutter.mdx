@@ -59,6 +59,19 @@ Close the session when the widget or application owner is disposed. Flutter's
 `unawaited(_session.close())`. A higher-level application owner can await
 shutdown when it needs a completion guarantee.
 
+## Android builds
+
+Android native builds need an Android NDK. The build resolves it from
+`ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `NDK_HOME`, `ANDROID_HOME`,
+`ANDROID_SDK_ROOT`, your project's `android/local.properties`, or the default
+SDK location. Zig cannot provide Android libc itself, so the shared `dart_zig`
+Zig build generates a libc stub from the NDK sysroot and hands it to the
+application build.
+
+`arm64-v8a`, `armeabi-v7a`, and `x86_64` are supported. On 32-bit targets
+without 64-bit atomics, the runtime falls back to 32-bit statistic counters.
+Use `flutter build apk` or `flutter run` as usual.
+
 ## More examples
 
 For long-running native work, see the

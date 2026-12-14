@@ -167,7 +167,7 @@ pub const RuntimeStats = extern struct {
 export fn dz_runtime_stats(runtime: *dz.Runtime, output: *RuntimeStats) void {
     runtime.mutex.lock();
     defer runtime.mutex.unlock();
-    output.* = .{ .submitted = runtime.submitted, .delivered = runtime.delivered, .wakes = runtime.wakes, .copied_bytes = runtime.copied_bytes, .log_drops = runtime.log_drops.load(.acquire), .input_messages = runtime.input.count, .output_messages = runtime.output.count, .input_bytes = runtime.input.bytes, .output_bytes = runtime.output.bytes };
+    output.* = .{ .submitted = runtime.submitted, .delivered = runtime.delivered, .wakes = runtime.wakes, .copied_bytes = runtime.copied_bytes, .log_drops = @as(u64, runtime.log_drops.load(.acquire)), .input_messages = runtime.input.count, .output_messages = runtime.output.count, .input_bytes = runtime.input.bytes, .output_bytes = runtime.output.bytes };
 }
 export fn dz_live_buffers() usize {
     return dz.buffer_metrics.live_buffers.load(.acquire);

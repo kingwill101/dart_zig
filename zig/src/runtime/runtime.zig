@@ -167,6 +167,11 @@ pub const Context = struct {
     }
 };
 
+/// Statistics counter backed by a hardware atomic. Targets without
+/// 64-bit atomics (baseline 32-bit ARM) fall back to 32-bit counters;
+/// stats only need monotonic best-effort counts.
+pub const Counter = std.atomic.Value(if (@bitSizeOf(usize) == 64) u64 else u32);
+
 /// Bounded executor with independent Dart notification and native worker wakes.
 /// Input bytes are copied once. Output buffers transfer to caller-owned batches.
 pub const Runtime = struct {
@@ -197,7 +202,7 @@ pub const Runtime = struct {
     delivered: u64 = 0,
     wakes: u64 = 0,
     copied_bytes: u64 = 0,
-    log_drops: std.atomic.Value(u64) = std.atomic.Value(u64).init(0),
+    log_drops: Counter = Counter.init(0),
 
     /// Allocator must support worker/producer threads and outlive the runtime,
     /// every leased buffer, and every owned event sender derived from it.

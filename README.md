@@ -114,7 +114,7 @@ cd my_app
 
 ```yaml
 dependencies:
-  dart_zig: ^0.1.0
+  dart_zig: ^0.2.0
   ffi: ^2.2.0
   hooks: ^2.2.0
   logging: ^1.3.0
@@ -205,7 +205,11 @@ custom API module selection, see [Write your Zig API][handlers-guide].
 `generate` works in place on an existing `dart_zig` project: rerun it after
 changing handlers, message types, or the `dart_zig` version to refresh the
 generated bindings. `init` is only for new projects and refuses to overwrite
-existing scaffold files. Integration repos can also regenerate all examples
+existing scaffold files. Projects initialized with the managed build marker
+(`// dart_zig: managed-api-source`) also have `zig/build.zig` and the source
+selector refreshed from the installed package by generation and the build
+hook, so build fixes such as Android NDK handling arrive with the dependency
+update. Integration repos can also regenerate all examples
 at once with `sh tool/verify_examples.sh` from this repository (see
 [Development](#development)).
 
@@ -313,12 +317,19 @@ and [Cleanup and restart][cleanup-guide].
 | Native Dart | Build hook | Compiles Zig library automatically |
 | Dart Web | `init --webdev` or `web/` directory | `initializeZig()` loads Wasm first |
 | Flutter | Build hook (native), asset transformer (Web) | Keep session with its owner; close on dispose |
+| Android | Build hook | NDK resolved automatically; arm64, armv7, x86_64 |
 | Isolates | Generated `createSession()` per isolate | One session per isolate |
 
 ### Native
 
 The build hook compiles your Zig library automatically for native Dart and
 Flutter targets. No manual `zig build` step is needed in the generated setup.
+
+Android builds need an NDK, but not any environment variable: the build looks
+in `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `NDK_HOME`, `ANDROID_HOME`,
+`ANDROID_SDK_ROOT`, your project's `android/local.properties`, and the default
+SDK location. Zig cannot supply Android libc itself, so the shared `dart_zig`
+build generates a libc stub from the NDK sysroot for your application to use.
 
 ### Web and WebAssembly
 

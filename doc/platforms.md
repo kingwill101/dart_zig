@@ -2,6 +2,21 @@
 
 [Documentation home](index.md) · [Runtime ownership](runtime.md)
 
+## Android
+
+Native Android builds are supported through the build hook. Zig does not ship
+Android libc headers, so the shared `dart_zig` Zig build locates the NDK,
+generates a libc stub from its sysroot, and exposes it to the application's
+`build.zig` through the `dart_zig` dependency. The NDK is read from `-Dndk`,
+`ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `NDK_HOME`, `ANDROID_HOME`,
+`ANDROID_SDK_ROOT`, the project's `android/local.properties`, or the default
+SDK location.
+
+`arm64-v8a`, `armeabi-v7a`, and `x86_64` are supported. Targets without 64-bit
+hardware atomics, such as baseline 32-bit ARM, use 32-bit statistic counters.
+Android execution was validated on a device for both 64-bit and 32-bit ARM
+libraries; see the [validation record](validation.md).
+
 ## One Dart package
 
 Import `package:dart_zig/dart_zig.dart` from CLI programs, packages, isolate entry

@@ -11,6 +11,7 @@ Future<void> main(List<String> args) async {
       libraryName: 'fractal_flutter_example',
       zigDir: 'zig',
       optimization: Optimization.releaseFast,
+      extraArguments: androidExtraArguments(input),
     ).run(
       input: input,
       output: output,

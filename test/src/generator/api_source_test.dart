@@ -98,16 +98,20 @@ pub const answer = @import("math.zig").answer;
     final build = File('${project.path}/zig/build.zig').readAsStringSync();
     expect(build, contains(managedBuildMarker));
     expect('b.path(api_config.source)'.allMatches(build), hasLength(2));
+    expect(build, contains('dependency.builder.libc_file'));
+    expect(build, isNot(contains('isAndroidTarget')));
     expect(
       File('${project.path}/$managedSourceConfig').readAsStringSync(),
       contains('"src/api/service.zig"'),
     );
+    final hook = File('${project.path}/hook/build.dart').readAsStringSync();
     expect(
-      File('${project.path}/hook/build.dart').readAsStringSync(),
+      hook,
       contains(
         "output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'))",
       ),
     );
+    expect(hook, contains('androidExtraArguments(input)'));
     expect(
       File('${project.path}/zig/build.zig.zon').readAsStringSync(),
       contains('"dart_zig_config.g.zig"'),
@@ -138,6 +142,33 @@ pub const answer = @import("math.zig").answer;
     write('zig/build.zig', '// Example: @import("dart_zig_config.g.zig");');
     refreshManagedSourceConfig(project);
     expect(File('${project.path}/$managedSourceConfig').existsSync(), isFalse);
+  });
+
+  test('managed build refresh upgrades Android support and is idempotent', () {
+    write('pubspec.yaml', 'name: managed_app\n');
+    write('zig/build.zig', '$managedBuildMarker\nfn old() void {}\n');
+    refreshManagedBuild(project);
+    final build = File('${project.path}/zig/build.zig');
+    final contents = build.readAsStringSync();
+    expect(contents, contains(managedBuildMarker));
+    expect(contents, contains('b.option([]const u8, "ndk"'));
+    expect(contents, contains('.@"android-api" = android_api'));
+    expect(contents, contains('dependency.builder.libc_file'));
+    expect(contents, isNot(contains('findAndroidNdk')));
+    expect(contents, isNot(contains('isAndroidTarget')));
+    final before = build.lastModifiedSync();
+    refreshManagedBuild(project);
+    expect(build.lastModifiedSync(), before);
+  });
+
+  test('manual builds are not refreshed', () {
+    write('pubspec.yaml', 'name: manual_app\n');
+    write('zig/build.zig', '// manual build\n');
+    refreshManagedBuild(project);
+    expect(
+      File('${project.path}/zig/build.zig').readAsStringSync(),
+      '// manual build\n',
+    );
   });
 
   test('refuses selector symlinks', () {

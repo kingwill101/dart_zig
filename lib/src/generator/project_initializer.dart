@@ -214,7 +214,9 @@ const api_config = @import("dart_zig_config.g.zig");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    const dependency = b.dependency("dart_zig", .{ .target = target, .optimize = optimize });
+    const ndk = b.option([]const u8, "ndk", "Path to the Android NDK");
+    const android_api = b.option(u32, "android-api", "Target Android API level");
+    const dependency = b.dependency("dart_zig", .{ .target = target, .optimize = optimize, .ndk = ndk, .@"android-api" = android_api });
     const core = dependency.module("dart_zig");
     const application = b.createModule(.{ .root_source_file = b.path(api_config.source), .target = target, .optimize = optimize });
     application.addImport("dart_zig", core);
@@ -222,6 +224,7 @@ pub fn build(b: *std.Build) void {
     exports.addImport("dart_zig", core);
     exports.addImport("application", application);
     const library = b.addLibrary(.{ .name = "$name", .linkage = .dynamic, .root_module = exports });
+    if (dependency.builder.libc_file) |libc_file| library.setLibCFile(b.path(libc_file));
     b.installArtifact(library);
 
     const web_target = b.resolveTargetQuery(.{ .cpu_arch = .wasm32, .os_tag = .freestanding });
@@ -239,7 +242,41 @@ pub fn build(b: *std.Build) void {
     const wasm_step = b.step("wasm", "Build the WebAssembly asset");
     wasm_step.dependOn(&b.addInstallArtifact(wasm, .{}).step);
 }
+
 ''';
+
+/// Refreshes the generated build script owned by initialized projects.
+///
+/// Only builds carrying [managedBuildMarker] are rewritten, so manual
+/// builds remain untouched. The package name is read from the project's
+/// `pubspec.yaml`.
+void refreshManagedBuild(Directory project) {
+  final build = File('${project.path}/zig/build.zig');
+  if (!build.existsSync() ||
+      !build.readAsLinesSync().any(
+        (line) => line.trim() == managedBuildMarker,
+      )) {
+    return;
+  }
+  final pubspec = File('${project.path}/pubspec.yaml');
+  if (!pubspec.existsSync()) return;
+  final document = loadYaml(pubspec.readAsStringSync());
+  final name = document is Map ? document['name'] : null;
+  if (name is! String || name.isEmpty) return;
+  if (FileSystemEntity.typeSync('${project.path}/zig', followLinks: false) !=
+      FileSystemEntityType.directory) {
+    throw StateError(
+      'Refusing to write through non-directory ${project.path}/zig',
+    );
+  }
+  final type = FileSystemEntity.typeSync(build.path, followLinks: false);
+  if (type != FileSystemEntityType.notFound &&
+      type != FileSystemEntityType.file) {
+    throw StateError('Refusing to overwrite non-file ${build.path}');
+  }
+  final contents = _build(name);
+  if (build.readAsStringSync() != contents) build.writeAsStringSync(contents);
+}
 
 const _handlers = '''
 pub const AddRequest = struct {
@@ -274,6 +311,7 @@ Future<void> main(List<String> args) async {
       assetName: '$name.dart',
       libraryName: '$name',
       zigDir: 'zig',
+      extraArguments: androidExtraArguments(input),
     ).run(input: input, output: output, logger: Logger('$name'));
   });
 }

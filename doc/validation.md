@@ -1,5 +1,14 @@
 # Validation record
 
+On 2026-12-14, Android support was validated on a connected SM A075M
+(Android 16, API 36). A fresh Flutter project initialized with
+`dart run dart_zig:dart_zig init` built with `flutter build apk --debug`,
+installed, and its generated `add` handler returned 42 on the device, first
+with the arm64 library and then with an `armeabi-v7a`-only APK. The 32-bit ARM
+run exercises the 32-bit statistic counter fallback. The NDK was found through
+`android/local.properties` without `ANDROID_HOME` set. The standalone fractal
+Flutter example also built a debug APK.
+
 On 2026-09-25, `zig build test` passed the eight native runtime tests with Zig
 0.15.2 and 0.16.0. They cover event wakes, pending output order and capacity,
 stream credit, cancellation cleanup, bounded signal backpressure, and mutex
@@ -16,7 +25,8 @@ and the initialized Zig build passed with Zig 0.15.2 and 0.16.0.
 Cross-target builds of the calls example passed for macOS and Windows with
 Zig 0.16.0, and for macOS and Windows with Zig 0.15.2. Android and iOS
 cross-target builds were blocked by missing target libc or SDK headers in the
-Linux environment before runtime validation.
+Linux environment before runtime validation. Android is now covered by the
+2026-12-14 record above; iOS remains unvalidated.
 
 On 2026-09-24, the standalone projects were checked on Linux x64:
 

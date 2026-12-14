@@ -76,6 +76,7 @@ Future<void> _run(List<String> arguments) async {
 
   if (name != 'dart_zig') resolveApiSource(project);
   refreshManagedSourceConfig(project);
+  refreshManagedBuild(project);
   final manifest = File('${project.path}/zig/build.zig.zon');
   if (manifest.existsSync() &&
       manifest.readAsStringSync().contains(

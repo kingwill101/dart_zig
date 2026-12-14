@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:dart_zig/build.dart';
+import 'package:dart_zig/src/generator/api_source.dart';
 import 'package:dart_zig/src/generator/project_initializer.dart';
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
@@ -31,6 +32,20 @@ void main() {
       );
     },
   );
+
+  test('prepares managed build scripts before compiling', () async {
+    final project = await Directory.systemTemp.createTemp('dart_zig_managed_');
+    addTearDown(() => project.delete(recursive: true));
+    File('${project.path}/pubspec.yaml')
+        .writeAsStringSync('name: managed_app\n');
+    final build = File('${project.path}/zig/build.zig');
+    build.parent.createSync(recursive: true);
+    build.writeAsStringSync('$managedBuildMarker\nfn stale() void {}\n');
+    await prepareZigSources(project: project);
+    final contents = build.readAsStringSync();
+    expect(contents, contains('dependency.builder.libc_file'));
+    expect(contents, isNot(contains('isAndroidTarget')));
+  });
 
   test(
     'webdev initialization adds marker, builder config, and dependencies',

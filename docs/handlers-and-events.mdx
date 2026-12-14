@@ -375,8 +375,10 @@ const api_config = @import("dart_zig_config.g.zig");
 // .root_source_file = b.path(api_config.source)
 ```
 
-The marker explicitly opts the build into selector refresh. Run generation to
-create the selector, include `"dart_zig_config.g.zig"` in
+The marker explicitly opts the build into managed refresh: generation and the
+generated build hook update `zig/build.zig` from the installed `dart_zig`
+version and create the selector. Run generation to create the selector,
+include `"dart_zig_config.g.zig"` in
 your `build.zig.zon` `.paths`, and keep `prepareZigSources` before `ZigBuilder`
 in your build hook. Add
 `output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));`
