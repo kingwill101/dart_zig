@@ -7,6 +7,8 @@
 #ifndef RUNTIME_INCLUDE_DART_API_DL_H_
 #define RUNTIME_INCLUDE_DART_API_DL_H_
 
+#include <stdint.h>
+
 #include "dart_api.h"        /* NOLINT */
 #include "dart_native_api.h" /* NOLINT */
 
@@ -51,10 +53,15 @@ typedef void (*Dart_NativeMessageHandler_DL)(Dart_Port_DL dest_port_id,
   /***** dart_native_api.h *****/                                              \
   /* Dart_Port */                                                              \
   F(Dart_PostCObject, bool, (Dart_Port_DL port_id, Dart_CObject * message))    \
+  F(Dart_PostOrDropCObject, bool,                                              \
+    (Dart_Port_DL port_id, Dart_CObject * message))                            \
   F(Dart_PostInteger, bool, (Dart_Port_DL port_id, int64_t message))           \
   F(Dart_NewNativePort, Dart_Port_DL,                                          \
     (const char* name, Dart_NativeMessageHandler_DL handler,                   \
      bool handle_concurrently))                                                \
+  F(Dart_NewConcurrentNativePort, Dart_Port_DL,                                \
+    (const char* name, Dart_NativeMessageHandler_DL handler,                   \
+     intptr_t max_concurrency))                                                \
   F(Dart_CloseNativePort, bool, (Dart_Port_DL native_port_id))
 
 // dart_api.h symbols can only be called on Dart threads.

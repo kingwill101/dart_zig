@@ -46,6 +46,11 @@ Open each project's README for its full setup and run instructions.
 | Flutter native compute | [Fractal](https://github.com/kingwill101/dart_zig/tree/main/example/fractal_flutter_example) |
 | Continuous Flutter updates | [Particle stream](https://github.com/kingwill101/dart_zig/tree/main/example/particle_stream_flutter_example) |
 | Web and Wasm | [Web](https://github.com/kingwill101/dart_zig/tree/main/example/web_example) |
+| Embedding Dart in Zig | [Dart embedding](https://github.com/kingwill101/dart_zig/tree/main/example/dart_embedding_example) |
+
+The embedding example is a Zig host rather than a Dart package: it links a
+prebuilt shared Dart VM, runs a Dart script, and calls back into Dart from Zig.
+It fetches its VM library on setup; see its README.
 
 ## See the features together
 

@@ -145,6 +145,7 @@ bool _same(List<int> a, List<int> b) {
 /// Zig no longer bundles Android libc stubs, so the generated
 /// `build.zig` turns those values into a generated libc stub file.
 List<String> androidExtraArguments(BuildInput input) {
+  if (!input.config.buildCodeAssets) return const [];
   final code = input.config.code;
   if (code.targetOS != OS.android) return const [];
   return [

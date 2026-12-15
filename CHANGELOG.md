@@ -1,3 +1,13 @@
+## 0.2.1
+
+- Update the vendored Dart SDK headers to `main` commit `72b56e4`, including
+  the dynamic API at version 2.8. The runtime still requires only
+  `Dart_PostInteger_DL`, so older Dart VMs keep working.
+- Return no Android extra arguments when a build produces no code assets.
+- Add a Dart embedding example: a Zig host that starts a prebuilt shared
+  Dart VM, loads a Dart script, and calls Dart functions through the
+  embedding API.
+
 ## 0.2.0
 
 - Build native assets for Android. The shared Zig build resolves the NDK from

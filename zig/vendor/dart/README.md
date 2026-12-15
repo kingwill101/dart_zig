@@ -3,12 +3,11 @@
 These headers and `dart_api_dl.c` retain the Dart project's copyright notices.
 `LICENSE` contains the Dart SDK BSD license.
 
-The original copy revision was not recorded. The complete set has now been
-verified against official Dart SDK commit
-[`78f5cb305e571f7d207c616bded56f81dcbe0c63`](https://github.com/dart-lang/sdk/tree/78f5cb305e571f7d207c616bded56f81dcbe0c63/runtime/include).
-All files match byte-for-byte except `dart_api.h`, where the local copy removed
-one trailing space. `provenance.json` records both checksums for that file.
-The dynamic API version (2.6) is an ABI version, not an SDK release number.
+The complete set is copied byte-for-byte from official Dart SDK commit
+[`72b56e4063246299e16d594def35b16a17350bcb`](https://github.com/dart-lang/sdk/tree/72b56e4063246299e16d594def35b16a17350bcb/runtime/include),
+the `main` HEAD when this update was pulled. `provenance.json` records the
+revision and the checksum of every file.
+The dynamic API version (2.8) is an ABI version, not an SDK release number.
 
 They are shipped with `dart_zig` so consumer builds do not rely on a sibling
 example or a separate Dart SDK source checkout. Update the headers, internal header,

@@ -27,7 +27,7 @@ def main():
             expected = entry.get("upstream_sha256", entry["sha256"])
             if hashlib.sha256(upstream).hexdigest() != expected:
                 raise SystemExit(f"Upstream Dart API checksum mismatch: {url}")
-            # The historical copy removed one trailing space in dart_api.h.
+            # Tolerate trailing-whitespace-only differences from upstream.
             normalized = b"\n".join(line.rstrip(b" \t") for line in upstream.split(b"\n"))
             if local != upstream and local != normalized:
                 raise SystemExit(f"Unexpected local changes relative to upstream: {name}")

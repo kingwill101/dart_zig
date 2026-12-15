@@ -21,7 +21,6 @@
 #define __STDC_FORMAT_MACROS
 #endif
 
-#include <assert.h>
 #include <inttypes.h>
 #include <stdbool.h>
 
@@ -579,7 +578,7 @@ DART_EXPORT const char* Dart_VersionString(void);
  * for each part.
  */
 
-#define DART_FLAGS_CURRENT_VERSION (0x0000000d)
+#define DART_FLAGS_CURRENT_VERSION (0x0000000f)
 
 typedef struct {
   int32_t version;
@@ -588,6 +587,7 @@ typedef struct {
   bool use_osr;
   bool obfuscate;
   bool load_vmservice_library;
+  bool modular_aot_mode;
   bool null_safety;
   bool is_system_isolate;
   bool is_service_isolate;
@@ -595,6 +595,8 @@ typedef struct {
   bool snapshot_is_dontneed_safe;
   bool branch_coverage;
   bool coverage;
+  bool dwarf_stack_traces;
+  bool code_comments;
 } Dart_IsolateFlags;
 
 /**
@@ -837,7 +839,7 @@ typedef Dart_Handle (*Dart_GetVMServiceAssetsArchive)(void);
  * The current version of the Dart_InitializeFlags. Should be incremented every
  * time Dart_InitializeFlags changes in a binary incompatible way.
  */
-#define DART_INITIALIZE_PARAMS_CURRENT_VERSION (0x00000009)
+#define DART_INITIALIZE_PARAMS_CURRENT_VERSION (0x0000000B)
 
 /** Forward declaration */
 struct Dart_CodeObserver;
@@ -872,21 +874,6 @@ typedef struct {
    * should be initialized to DART_INITIALIZE_PARAMS_CURRENT_VERSION.
    */
   int32_t version;
-
-  /**
-   * A buffer containing snapshot data, or NULL if no snapshot is provided.
-   *
-   * If provided, the buffer must remain valid until Dart_Cleanup returns.
-   */
-  const uint8_t* vm_snapshot_data;
-
-  /**
-   * A buffer containing a snapshot of precompiled instructions, or NULL if
-   * no snapshot is provided.
-   *
-   * If provided, the buffer must remain valid until Dart_Cleanup returns.
-   */
-  const uint8_t* vm_snapshot_instructions;
 
   /**
    * A function to be called during isolate group creation.
@@ -942,15 +929,6 @@ typedef struct {
    * as early as during the Dart_Initialize() call.
    */
   Dart_CodeObserver* code_observer;
-
-#if defined(__Fuchsia__)
-  /**
-   * The resource needed to use zx_vmo_replace_as_executable. Can be
-   * ZX_HANDLE_INVALID if the process has ambient-replace-as-executable or if
-   * executable memory is not needed (e.g., this is an AOT runtime).
-   */
-  zx_handle_t vmex_resource;
-#endif
 } Dart_InitializeParams;
 
 /**
@@ -1023,10 +1001,10 @@ DART_EXPORT bool Dart_IsVMFlagSet(const char* flag_name);
  *   that allows it to load the same program into such a child isolate.
  * \param name A short name for the isolate to improve debugging messages.
  *   Typically of the format 'foo.dart:main()'.
- * \param isolate_snapshot_data Buffer containing the snapshot data of the
+ * \param snapshot_data Buffer containing the snapshot data of the
  *   isolate or NULL if no snapshot is provided. If provided, the buffer must
  *   remain valid until the isolate shuts down.
- * \param isolate_snapshot_instructions Buffer containing the snapshot
+ * \param snapshot_text Buffer containing the snapshot
  *   instructions of the isolate or NULL if no snapshot is provided. If
  *   provided, the buffer must remain valid until the isolate shuts down.
  * \param flags Pointer to VM specific flags or NULL for default flags.
@@ -1043,15 +1021,14 @@ DART_EXPORT bool Dart_IsVMFlagSet(const char* flag_name);
  *
  * \return The new isolate on success, or NULL if isolate creation failed.
  */
-DART_EXPORT Dart_Isolate
-Dart_CreateIsolateGroup(const char* script_uri,
-                        const char* name,
-                        const uint8_t* isolate_snapshot_data,
-                        const uint8_t* isolate_snapshot_instructions,
-                        Dart_IsolateFlags* flags,
-                        void* isolate_group_data,
-                        void* isolate_data,
-                        char** error);
+DART_EXPORT Dart_Isolate Dart_CreateIsolateGroup(const char* script_uri,
+                                                 const char* name,
+                                                 const uint8_t* snapshot_data,
+                                                 const uint8_t* snapshot_text,
+                                                 Dart_IsolateFlags* flags,
+                                                 void* isolate_group_data,
+                                                 void* isolate_data,
+                                                 char** error);
 /**
  * Creates a new isolate inside the isolate group of [group_member].
  *
@@ -1252,25 +1229,57 @@ typedef void (*Dart_HeapSamplingDeleteCallback)(void* data);
 
 /**
  * Starts the heap sampling profiler for each thread in the VM.
+ *
+ * Sampling callbacks must be registered via Dart_RegisterHeapSamplingCallback
+ * before enabling heap sampling.
+ *
+ * NOTE: The enabled state is updated on a thread-by-thread basis once each
+ * thread performs an interrupt check. There is no guarantee that the enabled
+ * state will be updated for every thread by the time this method returns.
  */
 DART_EXPORT void Dart_EnableHeapSampling(void);
 
-/*
+/**
  * Stops the heap sampling profiler for each thread in the VM.
+ *
+ * NOTE: The enabled state is updated on a thread-by-thread basis once each
+ * thread performs an interrupt check. There is no guarantee that the enabled
+ * state will be updated for every thread by the time this method returns.
  */
 DART_EXPORT void Dart_DisableHeapSampling(void);
 
-/* Registers callbacks are invoked once per sampled allocation upon object
+/**
+ * Registers callbacks that are invoked once per sampled allocation upon object
  * allocation and garbage collection.
  *
- * |create_callback| can be used to associate additional data with the sampled
- * allocation, such as a stack trace. This data pointer will be passed to
- * |delete_callback| to allow for proper disposal when the object associated
- * with the allocation sample is collected.
+ * |create_callback| is invoked on the allocating thread when an allocation is
+ * sampled. When |create_callback| is invoked:
+ *  - |isolate| and |isolate_group| are the isolate and isolate group performing
+ *    the allocation.
+ *  - |cls_name| is a C string representing the user-visible class name of the
+ *    allocated object, or null if the class does not have a registered
+ *    user-visible name (e.g., top-level classes). When non-null, this pointer
+ *    is owned by the VM, remains valid for the lifetime of |isolate_group|, and
+ *    must not be freed by the embedder.
+ *  - |allocation_size| is the number of bytes attributed to the sample. For
+ *    allocations smaller than the sampling period, this is scaled to a multiple
+ *    of the sampling period based on the Poisson sampling process; for
+ *    allocations at least as large as the sampling period, this is the size of
+ *    the allocated object.
  *
- * The provided callbacks must not call into the VM and should do as little
- * work as possible to avoid performance penalities during object allocation and
- * garbage collection.
+ * |create_callback| can return an opaque data pointer to associate additional
+ * state with the sampled allocation, such as a stack trace. If a non-null
+ * pointer is returned, it will be passed to |delete_callback| when the object
+ * associated with the allocation sample is collected by the GC or when the
+ * isolate group's heap is destroyed. If null is returned, no data is associated
+ * with the object and |delete_callback| will not be invoked for it.
+ *
+ * |create_callback| is invoked within a no-safepoint and no-callback scope on
+ * the allocating thread. |delete_callback| may be invoked on mutator threads,
+ * concurrent GC worker threads, or during isolate group shutdown, and therefore
+ * must be thread-safe. The provided callbacks must not call into the VM and
+ * should do as little work as possible to avoid performance penalties during
+ * object allocation and garbage collection.
  *
  * NOTE: It is a fatal error to set either callback to null once they have been
  * initialized.
@@ -1279,37 +1288,36 @@ DART_EXPORT void Dart_RegisterHeapSamplingCallback(
     Dart_HeapSamplingCreateCallback create_callback,
     Dart_HeapSamplingDeleteCallback delete_callback);
 
-/*
+/**
  * Reports the surviving allocation samples for all live isolate groups in the
  * VM.
  *
- * When the callback is invoked:
+ * When |callback| is invoked:
  *  - |context| will be the context object provided when invoking
  *    |Dart_ReportSurvivingAllocations|. This can be safely set to null if not
  *    required.
- *  - |heap_size| will be equal to the size of the allocated object associated
- *    with the sample.
- *  - |cls_name| will be a C String representing
- *    the class name of the allocated object. This string is valid for the
- *    duration of the call to Dart_ReportSurvivingAllocations and can be
- *    freed by the VM at any point after the method returns.
- *  - |data| will be set to the data associated with the sample by
- *    |Dart_HeapSamplingCreateCallback|.
+ *  - |data| will be set to the non-null data pointer associated with the sample
+ *    by |Dart_HeapSamplingCreateCallback|.
  *
  * If |force_gc| is true, a full GC will be performed before reporting the
  * allocations.
+ *
+ * Requires there to be no current isolate.
  */
 DART_EXPORT void Dart_ReportSurvivingAllocations(
     Dart_HeapSamplingReportCallback callback,
     void* context,
     bool force_gc);
 
-/*
+/**
  * Sets the average heap sampling rate based on a number of |bytes| for each
  * thread.
  *
  * In other words, approximately every |bytes| allocated will create a sample.
  * Defaults to 512 KiB.
+ *
+ * NOTE: If heap sampling is enabled, the sampling period is updated on a
+ * thread-by-thread basis once each thread performs an interrupt check.
  */
 DART_EXPORT void Dart_SetHeapSamplingPeriod(intptr_t bytes);
 
@@ -1429,26 +1437,17 @@ DART_EXPORT void Dart_ExitIsolate(void);
  * Requires there to be a current isolate. Not available in the precompiled
  * runtime (check Dart_IsPrecompiledRuntime).
  *
- * \param vm_snapshot_data_buffer Returns a pointer to a buffer containing the
- *   vm snapshot. This buffer is scope allocated and is only valid
+ * \param snapshot_data_buffer Returns a pointer to a buffer containing
+ *   the snapshot. This buffer is scope allocated and is only valid
  *   until the next call to Dart_ExitScope.
- * \param vm_snapshot_data_size Returns the size of vm_snapshot_data_buffer.
- * \param isolate_snapshot_data_buffer Returns a pointer to a buffer containing
- *   the isolate snapshot. This buffer is scope allocated and is only valid
- *   until the next call to Dart_ExitScope.
- * \param isolate_snapshot_data_size Returns the size of
- *   isolate_snapshot_data_buffer.
- * \param is_core Create a snapshot containing core libraries.
- *   Such snapshot should be agnostic to null safety mode.
+ * \param snapshot_data_size Returns the size of
+ *   snapshot_data_buffer.
  *
  * \return A valid handle if no error occurs during the operation.
  */
 DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
-Dart_CreateSnapshot(uint8_t** vm_snapshot_data_buffer,
-                    intptr_t* vm_snapshot_data_size,
-                    uint8_t** isolate_snapshot_data_buffer,
-                    intptr_t* isolate_snapshot_data_size,
-                    bool is_core);
+Dart_CreateSnapshot(uint8_t** snapshot_data_buffer,
+                    intptr_t* snapshot_data_size);
 
 /**
  * Returns whether the buffer contains a kernel file.
@@ -2845,7 +2844,7 @@ Dart_AllocateWithNativeFields(Dart_Handle type,
  * 'target' is an object, then this function will invoke an instance
  * method.  If 'target' is a type, then this function will invoke a
  * static method.  If 'target' is a library, then this function will
- * invoke a top-level function from that library.
+ * invoke a top-level function declared in that library (but not re-exported).
  * NOTE: This API call cannot be used to invoke methods of a type object.
  *
  * This function ignores visibility (leading underscores in names).
@@ -3289,24 +3288,15 @@ typedef void* (*Dart_FfiNativeResolver)(const char* name, uintptr_t args_n);
  */
 
 /**
- * An environment lookup callback function.
+ * Sets the environment for the current isolate.
  *
- * \param name The name of the value to lookup in the environment.
+ * \param environment An array of null-terminated UTF-8 strings where
+ *                    even elements are keys and odd elements are values,
+ *                    terminated by a NULL pointer (or NULL to clear).
  *
- * \return A valid handle to a string if the name exists in the
- * current environment or Dart_Null() if not.
+ * \return A valid handle if the environment was set successfully.
  */
-typedef Dart_Handle (*Dart_EnvironmentCallback)(Dart_Handle name);
-
-/**
- * Sets the environment callback for the current isolate. This
- * callback is used to lookup environment values by name in the
- * current environment. This enables the embedder to supply values for
- * the const constructors bool.fromEnvironment, int.fromEnvironment
- * and String.fromEnvironment.
- */
-DART_EXPORT Dart_Handle
-Dart_SetEnvironmentCallback(Dart_EnvironmentCallback callback);
+DART_EXPORT Dart_Handle Dart_SetEnvironment(const char** environment);
 
 /**
  * Sets the callback used to resolve native functions for a library.
@@ -3383,18 +3373,14 @@ typedef void* (*Dart_NativeAssetsDlopenCallback)(const char* path,
 typedef void* (*Dart_NativeAssetsDlopenCallbackNoPath)(char** error);
 
 /**
- * Callback provided by the embedder that is used by the VM to resolve asset
- * ids.
+ * Callback provided by the embedder that is used by the VM to load a native
+ * asset by id.
  *
- * The embedder can freely chose how to bundle asset id to asset path mappings
+ * The embedder can freely choose how to bundle asset id to asset path mappings
  * and how to perform this lookup.
  *
- * If the embedder provides this callback, it must also provide
- * `Dart_NativeAssetsAvailableAssets`.
- *
- * If provided, takes prescedence over `Dart_NativeAssetsDlopenCallback`.
- *
- * \param asset_id The asset id requested in the `@Native` external function.
+ * \param asset_id The asset id requested by an `@Native` external function or
+ *                 `DynamicLibrary.codeAsset`.
  *
  * \param error Returns NULL if successful, an error message otherwise. The
  *   caller is responsible for calling free() on the error message.
@@ -3404,6 +3390,20 @@ typedef void* (*Dart_NativeAssetsDlopenCallbackNoPath)(char** error);
  */
 typedef void* (*Dart_NativeAssetsDlopenAssetId)(const char* asset_id,
                                                 char** error);
+
+/**
+ * Callback provided by the embedder that is used by the VM to determine
+ * whether a native asset id is registered.
+ *
+ * The embedder can freely choose how to bundle asset id to asset path mappings
+ * and how to perform this lookup.
+ *
+ * \param asset_id The asset id requested by an `@Native` external function or
+ *                 `DynamicLibrary.codeAsset`.
+ *
+ * \return Whether the asset id is registered with the embedder.
+ */
+typedef bool (*Dart_NativeAssetsContainsAsset)(const char* asset_id);
 
 /**
  * Callback provided by the embedder that is used  by the VM to request a
@@ -3420,9 +3420,8 @@ typedef char* (*Dart_NativeAssetsAvailableAssets)(void);
  * If no callback is provided, using `@Native`s with `native_asset.yaml`s will
  * fail.
  *
- * \param handle The library handle returned from a
- *               `Dart_NativeAssetsDlopenCallback` or
- *               `Dart_NativeAssetsDlopenCallbackNoPath`.
+ * \param handle The library handle returned from one of the native assets
+ *               dlopen callbacks.
  *
  * \param symbol The symbol to look up. Is a string.
  *
@@ -3437,6 +3436,19 @@ typedef void* (*Dart_NativeAssetsDlsymCallback)(void* handle,
                                                 const char* symbol,
                                                 char** error);
 
+/**
+ * Callback provided by the embedder that is used by the VM to close native
+ * code asset library handles.
+ *
+ * \param handle The library handle returned from one of the native assets
+ *               dlopen callbacks.
+ *
+ * \param error Returns NULL if successful, an error message otherwise. If the
+ *   handle cannot be closed, the embedder should return an error message. The
+ *   caller is responsible for calling free() on the error message.
+ */
+typedef void (*Dart_NativeAssetsDlcloseCallback)(void* handle, char** error);
+
 typedef struct {
   Dart_NativeAssetsDlopenCallback dlopen_absolute;
   Dart_NativeAssetsDlopenCallback dlopen_relative;
@@ -3444,8 +3456,43 @@ typedef struct {
   Dart_NativeAssetsDlopenCallbackNoPath dlopen_process;
   Dart_NativeAssetsDlopenCallbackNoPath dlopen_executable;
   Dart_NativeAssetsDlsymCallback dlsym;
+  Dart_NativeAssetsDlcloseCallback dlclose;
+
+  /*
+   * Loads a native asset by id for `@Native` resolution.
+   *
+   * If provided, takes precedence over the path-based dlopen callbacks and
+   * must be accompanied by `available_assets`.
+   *
+   * This callback cannot distinguish a missing asset from a valid `NULL`
+   * handle and is not used by `DynamicLibrary.codeAsset`.
+   */
   Dart_NativeAssetsDlopenAssetId dlopen;
   Dart_NativeAssetsAvailableAssets available_assets;
+
+  /*
+   * Determines whether a native asset id is registered.
+   *
+   * Must be provided together with `dlopen_asset`. If both are provided, they
+   * take precedence over `dlopen`.
+   *
+   * A missing asset is not a loading error. `@Native` falls back to process
+   * lookup, while `DynamicLibrary.codeAsset` reports that the asset does not
+   * exist.
+   */
+  Dart_NativeAssetsContainsAsset contains_asset;
+
+  /*
+   * Loads a native asset that `contains_asset` reported as registered.
+   *
+   * Must be provided together with `contains_asset` and must be accompanied
+   * by `available_assets`. Together, `contains_asset` and `dlopen_asset` take
+   * precedence over `dlopen`.
+   *
+   * Any error is a hard loading failure. A successful process or executable
+   * lookup may return a `NULL` handle.
+   */
+  Dart_NativeAssetsDlopenAssetId dlopen_asset;
 } NativeAssetsApi;
 
 /**
@@ -3559,7 +3606,7 @@ Dart_SetDeferredLoadHandler(Dart_DeferredLoadHandler handler);
 DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
 Dart_DeferredLoadComplete(intptr_t loading_unit_id,
                           const uint8_t* snapshot_data,
-                          const uint8_t* snapshot_instructions);
+                          const uint8_t* snapshot_text);
 
 /**
  * Notifies the VM that a deferred load failed. This function
@@ -3605,6 +3652,18 @@ Dart_LoadScriptFromKernel(const uint8_t* kernel_buffer, intptr_t kernel_size);
  */
 DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
 Dart_LoadScriptFromBytecode(const uint8_t* kernel_buffer, intptr_t kernel_size);
+
+/**
+ * Loads a module snapshot.
+ *
+ * \param snapshot_data Buffer containing the module snapshot data.
+ *   Must remain valid until isolate group shutdown.
+ * \param snapshot_text Buffer containing the module snapshot
+ *   instructions. Must remain valid until isolate group shutdown.
+ */
+DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
+Dart_LoadModuleSnapshot(const uint8_t* snapshot_data,
+                        const uint8_t* snapshot_text);
 
 /**
  * Gets the library for the root script for the current isolate.
@@ -3949,7 +4008,7 @@ DART_EXPORT bool Dart_DetectNullSafety(const char* script_uri,
                                        const char* package_config,
                                        const char* original_working_directory,
                                        const uint8_t* snapshot_data,
-                                       const uint8_t* snapshot_instructions,
+                                       const uint8_t* snapshot_text,
                                        const uint8_t* kernel_buffer,
                                        intptr_t kernel_buffer_size);
 
@@ -4020,30 +4079,20 @@ DART_EXPORT Dart_Handle Dart_LoadingUnitLibraryUris(intptr_t loading_unit_id);
 // symbol names in the objects are given by the '...AsmSymbol' definitions.
 #if defined(__APPLE__)
 #define kSnapshotBuildIdCSymbol "kDartSnapshotBuildId"
-#define kVmSnapshotDataCSymbol "kDartVmSnapshotData"
-#define kVmSnapshotInstructionsCSymbol "kDartVmSnapshotInstructions"
-#define kVmSnapshotBssCSymbol "kDartVmSnapshotBss"
-#define kIsolateSnapshotDataCSymbol "kDartIsolateSnapshotData"
-#define kIsolateSnapshotInstructionsCSymbol "kDartIsolateSnapshotInstructions"
-#define kIsolateSnapshotBssCSymbol "kDartIsolateSnapshotBss"
+#define kSnapshotDataCSymbol "kDartSnapshotData"
+#define kSnapshotTextCSymbol "kDartSnapshotText"
+#define kSnapshotBssCSymbol "kDartSnapshotBss"
 #else
 #define kSnapshotBuildIdCSymbol "_kDartSnapshotBuildId"
-#define kVmSnapshotDataCSymbol "_kDartVmSnapshotData"
-#define kVmSnapshotInstructionsCSymbol "_kDartVmSnapshotInstructions"
-#define kVmSnapshotBssCSymbol "_kDartVmSnapshotBss"
-#define kIsolateSnapshotDataCSymbol "_kDartIsolateSnapshotData"
-#define kIsolateSnapshotInstructionsCSymbol "_kDartIsolateSnapshotInstructions"
-#define kIsolateSnapshotBssCSymbol "_kDartIsolateSnapshotBss"
+#define kSnapshotDataCSymbol "_kDartSnapshotData"
+#define kSnapshotTextCSymbol "_kDartSnapshotText"
+#define kSnapshotBssCSymbol "_kDartSnapshotBss"
 #endif
 
 #define kSnapshotBuildIdAsmSymbol "_kDartSnapshotBuildId"
-#define kVmSnapshotDataAsmSymbol "_kDartVmSnapshotData"
-#define kVmSnapshotInstructionsAsmSymbol "_kDartVmSnapshotInstructions"
-#define kVmSnapshotBssAsmSymbol "_kDartVmSnapshotBss"
-#define kIsolateSnapshotDataAsmSymbol "_kDartIsolateSnapshotData"
-#define kIsolateSnapshotInstructionsAsmSymbol                                  \
-  "_kDartIsolateSnapshotInstructions"
-#define kIsolateSnapshotBssAsmSymbol "_kDartIsolateSnapshotBss"
+#define kSnapshotDataAsmSymbol "_kDartSnapshotData"
+#define kSnapshotTextAsmSymbol "_kDartSnapshotText"
+#define kSnapshotBssAsmSymbol "_kDartSnapshotBss"
 
 /**
  *  Creates a precompiled snapshot.
@@ -4055,10 +4104,8 @@ DART_EXPORT Dart_Handle Dart_LoadingUnitLibraryUris(intptr_t loading_unit_id);
  *
  *  The assembly should be compiled as a static or shared library and linked or
  *  loaded by the embedder. Running this snapshot requires a VM compiled with
- *  DART_PRECOMPILED_RUNTIME. The kDartVmSnapshotData and
- *  kDartVmSnapshotInstructions should be passed to Dart_Initialize. The
- *  kDartIsolateSnapshotData and kDartIsolateSnapshotInstructions should be
- *  passed to Dart_CreateIsolateGroup.
+ *  DART_PRECOMPILED_RUNTIME. The kDartSnapshotData and kDartSnapshotText should
+ *  be passed to Dart_CreateIsolateGroup.
  *
  *  The callback will be invoked one or more times to provide the assembly code.
  *
@@ -4090,16 +4137,13 @@ Dart_CreateAppAOTSnapshotAsAssemblies(
  *   - Dart_Precompile must have been called.
  *
  *  Outputs an ELF shared library defining the symbols
- *   - _kDartVmSnapshotData
- *   - _kDartVmSnapshotInstructions
- *   - _kDartIsolateSnapshotData
- *   - _kDartIsolateSnapshotInstructions
+ *   - _kDartSnapshotData
+ *   - _kDartSnapshotText
  *
  *  The shared library should be dynamically loaded by the embedder.
  *  Running this snapshot requires a VM compiled with DART_PRECOMPILED_RUNTIME.
- *  The kDartVmSnapshotData and kDartVmSnapshotInstructions should be passed to
- *  Dart_Initialize. The kDartIsolateSnapshotData and
- *  kDartIsolateSnapshotInstructions should be passed to Dart_CreateIsolate.
+ *  The kDartSnapshotData and kDartSnapshotText should be passed to
+ *  Dart_CreateIsolateGroup.
  *
  *  The callback will be invoked one or more times to provide the binary output.
  *
@@ -4123,10 +4167,41 @@ Dart_CreateAppAOTSnapshotAsElfs(Dart_CreateLoadingUnitCallback next_callback,
                                 Dart_StreamingWriteCallback write_callback,
                                 Dart_StreamingCloseCallback close_callback);
 
+/**
+ *  Like Dart_CreateAppAOTSnapshotAsElfs, but writes each loading unit as a
+ *  PE/COFF object. Each object defines and exports
+ *   - _kDartSnapshotData
+ *   - _kDartSnapshotText
+ *
+ *  The embedder links each object into its own DLL. The kDartSnapshotData and
+ *  kDartSnapshotText of the DLL of the root loading unit should be passed to
+ *  Dart_CreateIsolateGroup, and those of the DLL of loading unit N to
+ *  Dart_DeferredLoadComplete when N is loaded.
+ *
+ *  Each object contains SEH unwind information for its code. There is no
+ *  separate debugging information: unless stripped is true, each object
+ *  contains CodeView records, from which the linker writes the PDB of its DLL.
+ *  next_callback must therefore leave write_debug_callback_data unset
+ *  (nullptr).
+ *
+ *  Only supported when targeting Windows x64.
+ *
+ * \return A valid handle if no error occurs during the operation.
+ */
+DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
+Dart_CreateAppAOTSnapshotAsPECoffObjs(
+    Dart_CreateLoadingUnitCallback next_callback,
+    void* next_callback_data,
+    bool stripped,
+    Dart_StreamingWriteCallback write_callback,
+    Dart_StreamingCloseCallback close_callback);
+
 typedef enum {
   Dart_AotBinaryFormat_Elf = 0,
   Dart_AotBinaryFormat_Assembly = 1,
   Dart_AotBinaryFormat_MachO_Dylib = 2,
+  /* PE/COFF object output is only supported when targeting Windows x64. */
+  Dart_AotBinaryFormat_PECoff_Obj = 3,
 } Dart_AotBinaryFormat;
 
 /**
@@ -4135,16 +4210,13 @@ typedef enum {
  *   - Dart_Precompile must have been called.
  *
  *  Outputs a snapshot in the specified binary format defining the symbols
- *   - _kDartVmSnapshotData
- *   - _kDartVmSnapshotInstructions
- *   - _kDartIsolateSnapshotData
- *   - _kDartIsolateSnapshotInstructions
+ *   - _kDartSnapshotData
+ *   - _kDartSnapshotText
  *
  *  The shared library should be dynamically loaded by the embedder.
  *  Running this snapshot requires a VM compiled with DART_PRECOMPILED_RUNTIME.
- *  The kDartVmSnapshotData and kDartVmSnapshotInstructions should be passed to
- *  Dart_Initialize. The kDartIsolateSnapshotData and
- *  kDartIsolateSnapshotInstructions should be passed to Dart_CreateIsolate.
+ *  The kDartSnapshotData and kDartSnapshotText should be passed to
+ *  Dart_CreateIsolateGroup.
  *
  *  The callback will be invoked one or more times to provide the binary output.
  *
@@ -4167,7 +4239,7 @@ typedef enum {
  * \return A valid handle if no error occurs during the operation.
  */
 DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
-Dart_CreateAppAOTSnapshotAsBinary(Dart_AotBinaryFormat format,
+Dart_CreateAppAOTSnapshotAsBinary(Dart_AotBinaryFormat snapshot_format,
                                   Dart_StreamingWriteCallback callback,
                                   void* callback_data,
                                   bool stripped,
@@ -4176,14 +4248,61 @@ Dart_CreateAppAOTSnapshotAsBinary(Dart_AotBinaryFormat format,
                                   const char* path);
 
 /**
- *  Like Dart_CreateAppAOTSnapshotAsAssembly, but only includes
- *  kDartVmSnapshotData and kDartVmSnapshotInstructions. It also does
- *  not strip DWARF information from the generated assembly or allow for
- *  separate debug information.
+ *  Creates a precompiled snapshot along with a relocatable object file.
+ *   - A root library must have been loaded.
+ *   - Dart_Precompile must have been called.
+ *
+ *  Outputs both a snapshot and a relocatable object file in
+ *  the specified binary format defining the symbols
+ *   - _kDartSnapshotData
+ *   - _kDartSnapshotText
+ *  Whether or not the snapshot is stripped, the relocatable object file
+ *  contains all debugging information.
+ *
+ *  The shared library should be dynamically loaded by the embedder.
+ *  Running this snapshot requires a VM compiled with DART_PRECOMPILED_RUNTIME.
+ *  The kDartSnapshotData and kDartSnapshotText should be passed to
+ *  Dart_CreateIsolateGroup.
+ *
+ *  The callback will be invoked one or more times to provide the binary output.
+ *
+ *  If stripped is true, then the binary output will not include DWARF
+ *  debugging sections.
+ *
+ *  If debug_callback_data is provided, debug_callback_data will be used with
+ *  the callback to provide separate debugging information.
+ *
+ *  The identifier should be an appropriate string for identifying the resulting
+ *  dynamic library. For example, the identifier is used in ID_DYLIB and
+ *  CODE_SIGNATURE load commands for Mach-O dynamic libraries and for DW_AT_name
+ *  in the Dart progam's root DWARF compilation unit.
+ *
+ *  The path should be the full path of the resulting relocatable object file.
+ *  Currently, it is only used in Mach-O relocatable object files and snapshots
+ *  to create an appropriate N_OSO symbolic debugging variable
+ *  so dsymutil can be used. Note that an external strip utility is needed to
+ *  remove the N_OSO symbolic debugging variable after dsymutil usage.
+ *
+ * \return A valid handle if no error occurs during the operation.
  */
 DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
-Dart_CreateVMAOTSnapshotAsAssembly(Dart_StreamingWriteCallback callback,
-                                   void* callback_data);
+Dart_CreateAppAOTSnapshotAndRelocatableObject(
+    Dart_AotBinaryFormat format,
+    Dart_StreamingWriteCallback callback,
+    void* snapshot_callback_data,
+    void* object_callback_data,
+    bool stripped,
+    void* debug_callback_data,
+    const char* identifier,
+    const char* path);
+
+/**
+ *  Creates a blob needed only on Fuchsia to work around platform deficiencies.
+ *  The embedder must place it at pkg/lib/ffi_callback_stub.bin.
+ */
+DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
+Dart_WriteCallbackStub(Dart_StreamingWriteCallback callback,
+                       void* callback_data);
 
 /**
  * Sorts the class-ids in depth first traversal order of the inheritance
@@ -4216,10 +4335,10 @@ DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle Dart_SortClasses(void);
  * \return A valid handle if no error occurs during the operation.
  */
 DART_EXPORT DART_API_WARN_UNUSED_RESULT Dart_Handle
-Dart_CreateAppJITSnapshotAsBlobs(uint8_t** isolate_snapshot_data_buffer,
-                                 intptr_t* isolate_snapshot_data_size,
-                                 uint8_t** isolate_snapshot_instructions_buffer,
-                                 intptr_t* isolate_snapshot_instructions_size);
+Dart_CreateAppJITSnapshotAsBlobs(uint8_t** snapshot_data_buffer,
+                                 intptr_t* snapshot_data_size,
+                                 uint8_t** snapshot_text_buffer,
+                                 intptr_t* snapshot_text_size);
 
 /**
  * Get obfuscation map for precompiled code.
