@@ -1,3 +1,57 @@
+## Unreleased
+
+- Fix Flutter macOS/iOS builds for managed projects: the generated
+  `zig/build.zig` template now sets `headerpad_max_install_names` on
+  Darwin targets, reserving Mach-O slack for Flutter's code-assets
+  install-name rewrite (`@rpath/<name>.framework/<name>`). Existing
+  managed projects pick the fix up automatically on the next
+  generation or build-hook run through `refreshManagedBuild` — no
+  manual edit needed (and manual edits were previously reverted).
+  The checked-in example and runtime-fixture builds carry the same
+  two lines, as should any application-owned manual build.
+- Document Apple prerequisites and the managed/manual headerpad rule
+  in the platform guides.
+- Simplify new-project setup around Dart hooks user-defines:
+  - The handler source is now configured canonically as
+    `hooks.user_defines.<package>.source` in pubspec.yaml (the standard
+    hooks mechanism, read in build hooks via `input.userDefines`). The
+    legacy top-level `dart_zig.source` key still works; configuring both
+    to different values is an error.
+  - New `buildZigAsset` helper in `package:dart_zig/build.dart` is the
+    whole generated build hook (version check, source preparation,
+    user-defines/Android arguments, `ZigBuilder`). Generated hooks are
+    now three lines, and consumer pubspecs no longer need direct
+    `hooks`, `logging`, or `native_toolchain_zig` dependencies for the
+    hook — `dart_zig` alone (plus `ffi` only if your own code imports
+    it) is enough. Older hand-written hooks keep working: managed
+    `zig/build.zig` refreshes accept an optional `-Dapi-source` from
+    new hooks and fall back to the generated selector otherwise.
+  - Session examples and the runtime fixture use the new hook and list
+    only the dependencies they actually import (the minimal example
+    remains the direct-FFI path on `ZigBuilder`).
+- Gate Zig versions per platform: macOS hosts and Apple targets now
+  require Zig 0.16.0 (0.15.2 passes the old version-only check but its
+  `zig build` runner cannot link on current macOS/Xcode 26, for any
+  project). `checkZigVersion(appleTarget: ...)` fails early with an
+  actionable message in build hooks, the CLI, and the Wasm builder,
+  and generated build hooks carry a header comment stating the
+  requirement;
+  0.15.2 remains supported on Linux/Windows for non-Apple targets.
+  The tested support matrix is documented in the platforms guide.
+- Unify Android and Apple platform handling in the shared Zig build:
+  - Android: every checked-in build now forwards the `ndk`/`android-api`
+    options to the shared `dart_zig` dependency and uses its generated
+    libc stub. The fractal Flutter example's duplicated ~170-line NDK
+    script is deleted; manual builds need no per-project NDK code.
+  - Apple: the shared build autodetects the SDK sysroot on macOS hosts
+    via `xcrun` (Zig stdlib) for iOS-family targets, which previously
+    failed to compile at all (`inttypes.h` not found), and exposes it
+    as `dependency.builder.sysroot` for application modules to consume.
+    Pin an SDK with `-Dapple-sysroot`, `--sysroot`, or the
+    `apple_sysroot` hooks user-define. Darwin libraries also tolerate
+    the dyld symbol current SDKs removed from `std.debug`'s references
+    at link time.
+
 ## 0.2.1
 
 - Update the vendored Dart SDK headers to `main` commit `72b56e4`, including

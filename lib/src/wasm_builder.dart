@@ -33,7 +33,7 @@ class _WasmBuilder implements Builder {
       );
     }
 
-    await checkZigVersion();
+    await checkZigVersion(appleTarget: Platform.isMacOS);
     final output = await Directory.systemTemp.createTemp('dart_zig_wasm_');
     try {
       final project = Directory(p.join(output.path, 'project'));

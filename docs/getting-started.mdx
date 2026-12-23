@@ -6,7 +6,8 @@ description: Add dart_zig to a new or existing Dart package.
 # Getting started
 
 This walkthrough creates a typed Zig `add` handler and calls it from Dart.
-You need Dart 3.13 or later and Zig 0.15.2 or 0.16.0 on your path.
+You need Dart 3.13 or later and Zig 0.16.0 on your path (0.15.2 works on
+Linux/Windows for non-Apple targets; see the platforms guide).
 
 Start in an existing Dart package, or create a console application:
 
@@ -25,11 +26,11 @@ Add the dependencies:
 ```yaml
 dependencies:
   dart_zig: ^0.2.0
-  ffi: ^2.2.0
-  hooks: ^2.2.0
-  logging: ^1.3.0
-  native_toolchain_zig: ^0.3.0
 ```
+
+The generated build hook (`buildZigAsset` from `package:dart_zig/build.dart`)
+and the generated bindings need nothing else; add `ffi` only if your own
+code imports `package:ffi/ffi.dart`.
 
 ## 2. Initialize the Zig project
 

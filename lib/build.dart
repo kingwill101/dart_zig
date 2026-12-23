@@ -3,9 +3,15 @@ import 'dart:isolate';
 
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
+import 'package:logging/logging.dart';
+import 'package:native_toolchain_zig/native_toolchain_zig.dart';
 
 import 'src/generator/api_source.dart';
 import 'src/generator/project_initializer.dart';
+import 'src/zig_version.dart';
+
+export 'package:native_toolchain_zig/native_toolchain_zig.dart'
+    show Optimization;
 
 export 'src/zig_version.dart' show checkZigVersion;
 
@@ -14,8 +20,14 @@ export 'src/zig_version.dart' show checkZigVersion;
 /// Only the package's public build inputs are copied; pub caches and build
 /// output are never mirrored. Managed files marked by dart_zig (the source
 /// selector and `zig/build.zig`) are refreshed to the current templates.
-Future<void> prepareZigSources({required Directory project}) async {
-  refreshManagedSourceConfig(project);
+///
+/// [source] overrides pubspec resolution of the handler source; build
+/// hooks pass the `input.userDefines` value so workspace user-defines win.
+Future<void> prepareZigSources({
+  required Directory project,
+  String? source,
+}) async {
+  refreshManagedSourceConfig(project, source: source);
   refreshManagedBuild(project);
   final packageUri = await Isolate.resolvePackageUri(
     Uri.parse('package:dart_zig/dart_zig.dart'),
@@ -231,4 +243,122 @@ String? _defaultAndroidSdk() {
     if (Directory(candidate).existsSync()) return candidate;
   }
   return null;
+}
+
+/// Builds the package's Zig library as a code asset.
+///
+/// This is the whole build hook for a dart_zig application; a consumer
+/// `hook/build.dart` only needs:
+///
+/// ```dart
+/// import 'package:dart_zig/build.dart';
+///
+/// Future<void> main(List<String> args) async {
+///   await buildZigAsset(args, libraryName: 'my_app');
+/// }
+/// ```
+///
+/// Applications therefore depend only on `dart_zig` for their hook,
+/// instead of also listing `hooks`, `logging`, and `native_toolchain_zig`.
+///
+/// The handler source is resolved from the hooks user-defines
+/// (`hooks.user_defines.<package>.source` in pubspec.yaml, delivered as
+/// `input.userDefines['source']`), falling back to the legacy pubspec
+/// `dart_zig.source` key, and passed to the Zig build as
+/// `-Dapi-source=...`. Managed builds generated before that option
+/// existed fall back to the generated `dart_zig_config.g.zig` selector
+/// inside `zig/build.zig`, so older hook files keep working when the
+/// managed build script is refreshed. Android arguments from
+/// [androidExtraArguments] are added automatically. On macOS hosts the
+/// shared Zig build autodetects the Apple SDK for iOS-family targets;
+/// set the `apple_sysroot` user-define to pin a specific SDK (handy when
+/// building for Apple targets from a non-macOS host that has an SDK
+/// checkout), and it is forwarded as `-Dapple-sysroot=...`.
+///
+/// Set [prepareSources] to false for manual builds that reference the
+/// shared Zig package by relative path instead of the managed
+/// `.dart_tool/dart_zig/zig` copy (as the checked-in examples do).
+Future<void> buildZigAsset(
+  List<String> args, {
+  required String libraryName,
+  String? assetName,
+  String zigDir = 'zig',
+  Optimization? optimization,
+  bool prepareSources = true,
+  List<String> extraArguments = const [],
+}) async {
+  await build(args, (input, output) async {
+    // `input.config.code` throws when code assets are not being built
+    // (e.g. data-assets-only hook runs); ZigBuilder no-ops in that case,
+    // so return before touching the code config or doing any work.
+    if (!input.config.buildCodeAssets) return;
+    final project = Directory.fromUri(input.packageRoot);
+    output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));
+    await checkZigVersion(
+      appleTarget:
+          Platform.isMacOS ||
+          input.config.code.targetOS == OS.iOS ||
+          input.config.code.targetOS == OS.macOS,
+    );
+    final source = _handlerSource(input, project);
+    final appleSysroot = _appleSysroot(input);
+    if (prepareSources) {
+      await prepareZigSources(project: project, source: source);
+    }
+    if (source != null) {
+      output.dependencies.add(project.uri.resolve(source));
+    }
+    await ZigBuilder(
+      assetName: assetName ?? '$libraryName.dart',
+      libraryName: libraryName,
+      zigDir: zigDir,
+      optimization: optimization ?? Optimization.releaseSafe,
+      extraArguments: [
+        ...extraArguments,
+        ...androidExtraArguments(input),
+        if (source != null) '-Dapi-source=${source.substring('zig/'.length)}',
+        if (appleSysroot != null) '-Dapple-sysroot=$appleSysroot',
+      ],
+    ).run(input: input, output: output, logger: Logger(libraryName));
+  });
+}
+
+String? _appleSysroot(BuildInput input) {
+  final defined = input.userDefines['apple_sysroot'];
+  if (defined == null) return null;
+  if (defined is String && defined.isEmpty) {
+    throw const FormatException(
+      'hooks.user_defines.<package>.apple_sysroot must be a non-empty '
+      'path string',
+    );
+  }
+  final resolved = input.userDefines.path('apple_sysroot');
+  if (resolved == null) {
+    throw FormatException(
+      'hooks.user_defines.<package>.apple_sysroot must be a path string, '
+      'got ${defined.runtimeType}',
+    );
+  }
+  return resolved.toFilePath();
+}
+
+String? _handlerSource(BuildInput input, Directory project) {
+  final defined = input.userDefines['source'];
+  final configured = configuredHandlerSource(project);
+  if (defined == null) return configured;
+  if (defined is! String) {
+    throw FormatException(
+      'hooks.user_defines.<package>.source must be a string, '
+      'got ${defined.runtimeType}',
+    );
+  }
+  validateHandlerSource(defined);
+  if (configured != null && configured != defined) {
+    throw FormatException(
+      'Handler source is configured as '
+      'hooks.user_defines.<package>.source ($defined) in the build hook '
+      'but as $configured in pubspec.yaml; keep only the user-defines entry',
+    );
+  }
+  return defined;
 }

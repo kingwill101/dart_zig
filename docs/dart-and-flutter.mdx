@@ -66,11 +66,36 @@ Android native builds need an Android NDK. The build resolves it from
 `ANDROID_SDK_ROOT`, your project's `android/local.properties`, or the default
 SDK location. Zig cannot provide Android libc itself, so the shared `dart_zig`
 Zig build generates a libc stub from the NDK sysroot and hands it to the
-application build.
+application build (`dependency.builder.libc_file`). Your `zig/build.zig` only
+forwards the `ndk` and `android-api` options into the `dart_zig` dependency —
+no per-project NDK script. Flutter handles APK packaging as usual.
 
 `arm64-v8a`, `armeabi-v7a`, and `x86_64` are supported. On 32-bit targets
 without 64-bit atomics, the runtime falls back to 32-bit statistic counters.
 Use `flutter build apk` or `flutter run` as usual.
+
+## Apple builds (macOS and iOS)
+
+Apple builds need a Mac with Xcode and Zig 0.16.0 (0.15.2 cannot link its
+build runner on current macOS; `checkZigVersion` enforces 0.16.0 for Apple
+targets and macOS hosts).
+Managed and manual Zig builds link Mach-O libraries with headerpad slack
+on Darwin targets, so Flutter's code-assets packaging can rewrite the
+install name to `@rpath/<name>.framework/<name>` with `install_name_tool`.
+If you own your `zig/build.zig`, keep the Darwin block after `addLibrary`
+(see the managed template and examples for the exact lines, including the
+`linker_allow_shlib_undefined` setting current SDKs need for a dyld symbol
+`std.debug` still references on iOS).
+
+Zig bundles macOS libc headers, but iOS-family targets have none: even the
+core runtime's C sources need SDK headers. The shared `dart_zig` Zig build
+autodetects the matching SDK on macOS hosts (via `xcrun`, through Zig's
+stdlib) and exposes it as `dependency.builder.sysroot`; the managed template
+and examples add its include/library/framework paths to the application
+module. Pin a specific SDK with `-Dapple-sysroot=<path>`, `--sysroot`, or the
+`apple_sysroot` hooks user-define in pubspec. Migrate projects from CocoaPods
+to Swift Package Manager when your `Podfile` has no custom logic, then use
+`flutter build macos` or `flutter build ios` as usual.
 
 ## More examples
 

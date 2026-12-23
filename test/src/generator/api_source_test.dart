@@ -17,6 +17,17 @@ void main() {
   }
 
   void configure(String source) {
+    write(
+      'pubspec.yaml',
+      'name: source_test\n'
+          'hooks:\n'
+          '  user_defines:\n'
+          '    source_test:\n'
+          '      source: $source\n',
+    );
+  }
+
+  void configureLegacy(String source) {
     write('pubspec.yaml', 'name: source_test\ndart_zig:\n  source: $source\n');
   }
 
@@ -61,6 +72,88 @@ pub const answer = @import("math.zig").answer;
     expect(entrypoint, isNot(contains("export 'protocol.g.dart';")));
   });
 
+  test('workspace-root user-defines resolve for member packages', () {
+    final workspace = Directory('${project.path}/ws')..createSync();
+    final app = Directory('${workspace.path}/app')..createSync();
+    write(
+      'ws/pubspec.yaml',
+      'name: ws_root\n'
+          'workspace:\n'
+          '  - app\n'
+          'hooks:\n'
+          '  user_defines:\n'
+          '    app:\n'
+          '      source: zig/src/api/service.zig\n',
+    );
+    write('ws/app/pubspec.yaml', 'name: app\n');
+    write(
+      'ws/app/zig/src/api/service.zig',
+      'pub fn health() bool { return true; }',
+    );
+    expect(configuredHandlerSource(app), 'zig/src/api/service.zig');
+    final selected = resolveApiSource(app)!;
+    expect(selected.file.path, endsWith('/zig/src/api/service.zig'));
+    expect(selected.typedHandlers, isTrue);
+  });
+
+  test('legacy dart_zig.source key still resolves', () {
+    configureLegacy('zig/src/api/legacy.zig');
+    write('zig/src/api/legacy.zig', 'pub fn health() bool { return true; }');
+    final selected = resolveApiSource(project)!;
+    expect(selected.file.path, endsWith('/zig/src/api/legacy.zig'));
+    expect(selected.typedHandlers, isTrue);
+    expect(configuredHandlerSource(project), 'zig/src/api/legacy.zig');
+  });
+
+  test('conflicting user-define and legacy sources fail', () {
+    configure('zig/src/api/from_define.zig');
+    final pubspec = File('${project.path}/pubspec.yaml');
+    pubspec.writeAsStringSync(
+      '${pubspec.readAsStringSync()}'
+      'dart_zig:\n  source: zig/src/api/from_legacy.zig\n',
+    );
+    expect(() => configuredHandlerSource(project), throwsFormatException);
+    // Identical values in both places are tolerated during migration.
+    configureLegacy('zig/src/api/same.zig');
+    pubspec.writeAsStringSync(
+      '${pubspec.readAsStringSync()}'
+      'hooks:\n  user_defines:\n    source_test:\n      source: zig/src/api/same.zig\n',
+    );
+    expect(configuredHandlerSource(project), 'zig/src/api/same.zig');
+  });
+
+  test('invalid user-define source fails validation', () {
+    for (final define in ['42', 'true', '../outside.zig', '/tmp/x.zig']) {
+      write(
+        'pubspec.yaml',
+        'name: source_test\n'
+            'hooks:\n'
+            '  user_defines:\n'
+            '    source_test:\n'
+            '      source: $define\n',
+      );
+      expect(
+        () => configuredHandlerSource(project),
+        throwsFormatException,
+        reason: define,
+      );
+    }
+  });
+
+  test('user-defines for other packages are ignored', () {
+    write(
+      'pubspec.yaml',
+      'name: source_test\n'
+          'hooks:\n'
+          '  user_defines:\n'
+          '    other_package:\n'
+          '      source: zig/src/api/service.zig\n',
+    );
+    write(defaultHandlerSource, 'pub fn health() bool { return true; }');
+    final selected = resolveApiSource(project)!;
+    expect(selected.file.path, endsWith('/$defaultHandlerSource'));
+  });
+
   test('missing configured source fails without falling back', () {
     configure('zig/src/missing.zig');
     write(defaultHandlerSource, '');
@@ -97,21 +190,31 @@ pub const answer = @import("math.zig").answer;
     expect(File('${project.path}/$defaultHandlerSource').existsSync(), isFalse);
     final build = File('${project.path}/zig/build.zig').readAsStringSync();
     expect(build, contains(managedBuildMarker));
-    expect('b.path(api_config.source)'.allMatches(build), hasLength(2));
+    expect(build, contains('b.option([]const u8, "api-source"'));
+    expect(build, contains('orelse api_config.source'));
+    expect('b.path(api_source)'.allMatches(build), hasLength(2));
     expect(build, contains('dependency.builder.libc_file'));
     expect(build, isNot(contains('isAndroidTarget')));
+    // Apple targets need Mach-O headerpad slack so Flutter's code-assets
+    // packaging can rewrite the install name (issue #1).
+    expect(build, contains('library.headerpad_max_install_names = true'));
+    expect(build, contains('library.linker_allow_shlib_undefined = true'));
+    expect(build, contains('target.result.os.tag.isDarwin()'));
+    expect(build, contains('"apple-sysroot"'));
+    expect(build, contains('dependency.builder.sysroot'));
     expect(
       File('${project.path}/$managedSourceConfig').readAsStringSync(),
       contains('"src/api/service.zig"'),
     );
     final hook = File('${project.path}/hook/build.dart').readAsStringSync();
+    expect(hook, contains("import 'package:dart_zig/build.dart';"));
     expect(
       hook,
-      contains(
-        "output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'))",
-      ),
+      contains("await buildZigAsset(args, libraryName: 'source_test');"),
     );
-    expect(hook, contains('androidExtraArguments(input)'));
+    expect(hook, isNot(contains('native_toolchain_zig')));
+    expect(hook, isNot(contains('package:hooks/hooks.dart')));
+    expect(hook, isNot(contains('package:logging/logging.dart')));
     expect(
       File('${project.path}/zig/build.zig.zon').readAsStringSync(),
       contains('"dart_zig_config.g.zig"'),
@@ -156,9 +259,65 @@ pub const answer = @import("math.zig").answer;
     expect(contents, contains('dependency.builder.libc_file'));
     expect(contents, isNot(contains('findAndroidNdk')));
     expect(contents, isNot(contains('isAndroidTarget')));
+    expect(contents, contains('library.headerpad_max_install_names = true'));
+    expect(contents, contains('target.result.os.tag.isDarwin()'));
     final before = build.lastModifiedSync();
     refreshManagedBuild(project);
     expect(build.lastModifiedSync(), before);
+  });
+
+  test('checked-in Zig builds reserve Apple headerpad slack', () {
+    // Manual (non-managed) builds are not refreshed from the template, so
+    // every checked-in dynamic-library build must carry the same Apple
+    // headerpad rule as the managed template (issue #1).
+    final builds = <File>[
+      for (final entity in Directory('example').listSync())
+        if (entity is Directory &&
+            File('${entity.path}/zig/build.zig').existsSync())
+          File('${entity.path}/zig/build.zig'),
+      File('test/fixtures/runtime/zig/build.zig'),
+    ];
+    expect(builds.length, greaterThan(10));
+    for (final build in builds) {
+      final contents = build.readAsStringSync();
+      if (!contents.contains('.linkage = .dynamic')) continue;
+      expect(
+        contents,
+        contains('library.headerpad_max_install_names = true'),
+        reason: build.path,
+      );
+      expect(
+        contents,
+        contains('target.result.os.tag.isDarwin()'),
+        reason: build.path,
+      );
+      expect(
+        contents,
+        contains('linker_allow_shlib_undefined'),
+        reason: build.path,
+      );
+      // Builds using the shared dart_zig dependency must also forward the
+      // platform options so Android NDK and Apple SDK handling come from
+      // the shared build instead of per-project scripts.
+      if (!contents.contains('b.dependency("dart_zig"')) continue;
+      expect(contents, contains('.ndk = ndk'), reason: build.path);
+      expect(
+        contents,
+        contains('__ANDROID_MIN_SDK_VERSION__'),
+        reason: build.path,
+      );
+      expect(contents, contains('builder.libc_file'), reason: build.path);
+      expect(contents, contains('"apple-sysroot"'), reason: build.path);
+      expect(contents, contains('"api-source"'), reason: build.path);
+      expect(contents, contains('usr/include'), reason: build.path);
+      expect(contents, contains('"/usr/lib"'), reason: build.path);
+      expect(contents, contains('b.sysroot = sdk'), reason: build.path);
+      expect(
+        contents,
+        contains('dependency.builder.sysroot'),
+        reason: build.path,
+      );
+    }
   });
 
   test('manual builds are not refreshed', () {

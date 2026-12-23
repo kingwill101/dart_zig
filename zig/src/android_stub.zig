@@ -20,10 +20,22 @@ pub fn libcStub(b: *std.Build, target: std.Build.ResolvedTarget, ndk_opt: ?[]con
         .x86_64 => "x86_64-linux-android",
         else => @panic("unsupported Android architecture"),
     };
-    const prebuilt: []const u8 = switch (@import("builtin").os.tag) {
-        .linux => "linux-x86_64",
-        .macos => if (@import("builtin").cpu.arch == .aarch64) "darwin-arm64" else "darwin-x86_64",
-        else => @panic("unsupported host OS for Android NDK sysroot"),
+    const prebuilt: []const u8 = blk: {
+        switch (@import("builtin").os.tag) {
+            .linux => break :blk "linux-x86_64",
+            .macos => {
+                // Machines often carry the other arch's NDK prebuilt
+                // (e.g. darwin-x86_64 under Rosetta on Apple Silicon);
+                // the stub only names sysroot paths, so either works.
+                const preferred = if (@import("builtin").cpu.arch == .aarch64) "darwin-arm64" else "darwin-x86_64";
+                const fallback = if (@import("builtin").cpu.arch == .aarch64) "darwin-x86_64" else "darwin-arm64";
+                const prebuilt_root = b.pathJoin(&.{ ndk, "toolchains", "llvm", "prebuilt" });
+                if (androidDirExists(b, b.pathJoin(&.{ prebuilt_root, preferred }))) break :blk preferred;
+                if (androidDirExists(b, b.pathJoin(&.{ prebuilt_root, fallback }))) break :blk fallback;
+                break :blk preferred;
+            },
+            else => @panic("unsupported host OS for Android NDK sysroot"),
+        }
     };
     const sysroot = b.pathJoin(&.{ ndk, "toolchains", "llvm", "prebuilt", prebuilt, "sysroot" });
     const include_dir = b.pathJoin(&.{ sysroot, "usr/include" });
@@ -38,7 +50,7 @@ pub fn libcStub(b: *std.Build, target: std.Build.ResolvedTarget, ndk_opt: ?[]con
     return b.path("android-libc.stub");
 }
 
-fn isAndroidTarget(target: std.Build.ResolvedTarget) bool {
+pub fn isAndroidTarget(target: std.Build.ResolvedTarget) bool {
     const abi_name = @tagName(target.result.abi);
     return target.result.os.tag == .linux and
         (std.mem.eql(u8, abi_name, "android") or std.mem.eql(u8, abi_name, "androideabi"));
@@ -107,15 +119,24 @@ fn localProperty(b: *std.Build, key: []const u8) ?[]const u8 {
 }
 
 fn readTextFile(b: *std.Build, path: []const u8) ?[]const u8 {
+    // Paths derived from build_root can be relative when zig is invoked
+    // with --build-file from another directory; the Absolute APIs assert
+    // on relative paths, so open relative paths against the cwd instead.
     if (@hasField(std.Build.Graph, "io")) {
         const io = b.graph.io;
-        const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return null;
+        var file = if (std.fs.path.isAbsolute(path))
+            std.Io.Dir.openFileAbsolute(io, path, .{}) catch return null
+        else
+            std.Io.Dir.cwd().openFile(io, path, .{}) catch return null;
         defer file.close(io);
         var buffer: [4096]u8 = undefined;
         var reader = file.reader(io, &buffer);
         return reader.interface.allocRemaining(b.allocator, .limited(1 << 20)) catch null;
     }
-    const file = std.fs.openFileAbsolute(path, .{}) catch return null;
+    const file = if (std.fs.path.isAbsolute(path))
+        std.fs.openFileAbsolute(path, .{}) catch return null
+    else
+        std.fs.cwd().openFile(path, .{}) catch return null;
     defer file.close();
     return file.readToEndAlloc(b.allocator, 1 << 20) catch null;
 }
@@ -125,7 +146,10 @@ fn newestNdk(b: *std.Build, sdk: []const u8) ?[]const u8 {
     var best: ?[]const u8 = null;
     if (@hasField(std.Build.Graph, "io")) {
         const io = b.graph.io;
-        var dir = std.Io.Dir.openDirAbsolute(io, ndk_root, .{ .iterate = true }) catch return null;
+        var dir = if (std.fs.path.isAbsolute(ndk_root))
+            std.Io.Dir.openDirAbsolute(io, ndk_root, .{ .iterate = true }) catch return null
+        else
+            std.Io.Dir.cwd().openDir(io, ndk_root, .{ .iterate = true }) catch return null;
         defer dir.close(io);
         var iterator = dir.iterate();
         while (iterator.next(io) catch null) |entry| {
@@ -135,7 +159,10 @@ fn newestNdk(b: *std.Build, sdk: []const u8) ?[]const u8 {
             }
         }
     } else {
-        var dir = std.fs.openDirAbsolute(ndk_root, .{ .iterate = true }) catch return null;
+        var dir = if (std.fs.path.isAbsolute(ndk_root))
+            std.fs.openDirAbsolute(ndk_root, .{ .iterate = true }) catch return null
+        else
+            std.fs.cwd().openDir(ndk_root, .{ .iterate = true }) catch return null;
         defer dir.close();
         var iterator = dir.iterate();
         while (iterator.next() catch null) |entry| {
@@ -162,11 +189,17 @@ fn pickAndroidApi(b: *std.Build, sysroot: []const u8, triple_dir: []const u8, ta
 
 fn androidDirExists(b: *std.Build, path: []const u8) bool {
     if (@hasField(std.Build.Graph, "io")) {
-        var dir = std.Io.Dir.openDirAbsolute(b.graph.io, path, .{}) catch return false;
+        var dir = if (std.fs.path.isAbsolute(path))
+            std.Io.Dir.openDirAbsolute(b.graph.io, path, .{}) catch return false
+        else
+            std.Io.Dir.cwd().openDir(b.graph.io, path, .{}) catch return false;
         dir.close(b.graph.io);
         return true;
     }
-    var dir = std.fs.openDirAbsolute(path, .{}) catch return false;
+    var dir = if (std.fs.path.isAbsolute(path))
+        std.fs.openDirAbsolute(path, .{}) catch return false
+    else
+        std.fs.cwd().openDir(path, .{}) catch return false;
     dir.close();
     return true;
 }
@@ -174,12 +207,18 @@ fn androidDirExists(b: *std.Build, path: []const u8) bool {
 fn writeTextFile(b: *std.Build, path: []const u8, contents: []const u8) void {
     if (@hasField(std.Build.Graph, "io")) {
         const io = b.graph.io;
-        var file = std.Io.Dir.createFileAbsolute(io, path, .{}) catch @panic("failed to write Android libc stub file");
+        var file = if (std.fs.path.isAbsolute(path))
+            std.Io.Dir.createFileAbsolute(io, path, .{}) catch @panic("failed to write Android libc stub file")
+        else
+            std.Io.Dir.cwd().createFile(io, path, .{}) catch @panic("failed to write Android libc stub file");
         defer file.close(io);
         _ = file.writeStreaming(io, "", &.{contents}, 1) catch @panic("failed to write Android libc stub file");
         return;
     }
-    const file = std.fs.createFileAbsolute(path, .{}) catch @panic("failed to write Android libc stub file");
+    const file = if (std.fs.path.isAbsolute(path))
+        std.fs.createFileAbsolute(path, .{}) catch @panic("failed to write Android libc stub file")
+    else
+        std.fs.cwd().createFile(path, .{}) catch @panic("failed to write Android libc stub file");
     defer file.close();
     file.writeAll(contents) catch @panic("failed to write Android libc stub file");
 }
