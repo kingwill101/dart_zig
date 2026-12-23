@@ -259,7 +259,9 @@ from `package:dart_zig/build.dart` (it prepares managed sources, applies
 user-defines and Android arguments, and runs `ZigBuilder` with the matching
 asset and library names). Use the same package name for the dynamic
 library. Declare the platform options the hook passes (Zig rejects
-undeclared `-D` options) and forward them into the same dependency:
+undeclared `-D` options), forward the SDK/NDK ones into the same
+dependency, and consume `api-source` locally for your application
+module (the shared dependency declares no such option):
 
 ```zig
 const ndk = b.option([]const u8, "ndk", "Path to the Android NDK");
@@ -269,13 +271,14 @@ const api_source = b.option([]const u8, "api-source", "Typed handler source rela
 const dependency = b.dependency("dart_zig", .{
     .target = target, .optimize = optimize,
     .ndk = ndk, .@"android-api" = android_api,
-    .@"apple-sysroot" = apple_sysroot, .@"api-source" = api_source,
+    .@"apple-sysroot" = apple_sysroot,
 });
 ```
 
 If you configure a custom handler source via hooks user-defines, use
-`b.path(api_source)` (when set) as the application module's
-`root_source_file`. Consume `dependency.builder.libc_file` for
+`b.path(api_source orelse "src/handlers.zig")` as the application
+module's `root_source_file` (and likewise for the Web module).
+Consume `dependency.builder.libc_file` for
 `library.setLibCFile(...)` and propagate
 `dependency.builder.sysroot` with `b.sysroot = sdk`, as the managed
 template does, so Android NDK stub generation and Apple SDK detection

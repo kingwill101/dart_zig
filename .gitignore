@@ -5,7 +5,7 @@ zig/.zig-cache/
 zig/zig-out/
 zig/.zigchain_probe_*.zig
 zig/.zigchain_probe_*.zig.zon
-zig/android-libc.stub
+zig/android-libc*.stub
 .zigchain_cimport.zig
 .zigchain_cimport_source.c
 .deslop/

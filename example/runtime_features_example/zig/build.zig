@@ -6,8 +6,9 @@ pub fn build(b: *std.Build) void {
     const ndk = b.option([]const u8, "ndk", "Path to the Android NDK");
     const android_api = b.option(u32, "android-api", "Target Android API level");
     const apple_sysroot = b.option([]const u8, "apple-sysroot", "Path to the Apple SDK sysroot (autodetected on macOS hosts)");
-    const api_source = b.option([]const u8, "api-source", "Typed handler source relative to zig/ (forwarded to the dart_zig dependency)");
-    const dependency = b.dependency("dart_zig", .{ .target = target, .optimize = optimize, .ndk = ndk, .@"android-api" = android_api, .@"apple-sysroot" = apple_sysroot, .@"api-source" = api_source });
+    const api_source = b.option([]const u8, "api-source", "Typed handler source relative to zig/");
+    _ = api_source; // Accepted for hook compatibility; this build's API module is fixed.
+    const dependency = b.dependency("dart_zig", .{ .target = target, .optimize = optimize, .ndk = ndk, .@"android-api" = android_api, .@"apple-sysroot" = apple_sysroot });
     // Propagate the shared build's resolved SDK sysroot before creating
     // any modules or compile steps, so every module compiles against
     // it; Zig derives system search paths from b.sysroot itself.

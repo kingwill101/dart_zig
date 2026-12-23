@@ -7,7 +7,8 @@
 | Host | Targets | Supported Zig |
 | --- | --- | --- |
 | macOS | any (including macOS/iOS) | **0.16.0 only** |
-| Linux / Windows | Linux, Windows, Android, Web | 0.15.2 or 0.16.0 |
+| Linux | Linux, Windows, Android, Web | 0.15.2 or 0.16.0 |
+| Windows | Linux, Windows, Web | 0.15.2 or 0.16.0 |
 | Linux / Windows | macOS/iOS (cross, explicit SDK sysroot) | **0.16.0 only** |
 
 Zig 0.15.2's `zig build` runner cannot link on current macOS
@@ -51,6 +52,10 @@ SDK location; the build hook resolves the same sources and passes `-Dndk`
 explicitly. (Flutter already handles APK packaging; only the libc stub
 is needed here, which is the part shared with projects like
 `zig-android-sdk`.)
+
+Android cross-builds require a Linux or macOS host: the shared stub
+selects NDK prebuilts for `linux-x86_64` and `darwin-*` only, and fails
+with guidance on Windows hosts.
 
 `arm64-v8a`, `armeabi-v7a`, and `x86_64` are supported. Targets without 64-bit
 hardware atomics, such as baseline 32-bit ARM, use 32-bit statistic counters.

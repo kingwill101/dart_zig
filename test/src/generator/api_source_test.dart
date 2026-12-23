@@ -96,6 +96,34 @@ pub const answer = @import("math.zig").answer;
     expect(selected.typedHandlers, isTrue);
   });
 
+  test('unrelated ancestor workspace does not shadow own defines', () {
+    final workspace = Directory('${project.path}/ws')..createSync();
+    final app = Directory('${workspace.path}/app')..createSync();
+    write(
+      'ws/pubspec.yaml',
+      'name: ws_root\n'
+          'workspace:\n'
+          '  - other\n'
+          'hooks:\n'
+          '  user_defines:\n'
+          '    app:\n'
+          '      source: zig/src/api/from_root.zig\n',
+    );
+    write(
+      'ws/app/pubspec.yaml',
+      'name: app\n'
+          'hooks:\n'
+          '  user_defines:\n'
+          '    app:\n'
+          '      source: zig/src/api/from_leaf.zig\n',
+    );
+    write(
+      'ws/app/zig/src/api/from_leaf.zig',
+      'pub fn health() bool { return true; }',
+    );
+    expect(configuredHandlerSource(app), 'zig/src/api/from_leaf.zig');
+  });
+
   test('legacy dart_zig.source key still resolves', () {
     configureLegacy('zig/src/api/legacy.zig');
     write('zig/src/api/legacy.zig', 'pub fn health() bool { return true; }');

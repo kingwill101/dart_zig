@@ -45,9 +45,13 @@ pub fn libcStub(b: *std.Build, target: std.Build.ResolvedTarget, ndk_opt: ?[]con
         "sys_include_dir={s}\ninclude_dir={s}\ncrt_dir={s}\nmsvc_lib_dir=\nkernel32_lib_dir=\ngcc_dir=\n",
         .{ include_dir, triple_include_dir, crt_dir },
     );
-    const stub_path = b.pathJoin(&.{ b.build_root.path orelse ".", "android-libc.stub" });
+    // Per-ABI/API file names: concurrent builds for different ABIs share
+    // this package directory and must not overwrite each other's stub
+    // (setLibCFile keeps the path, not a snapshot of the contents).
+    const stub_name = b.fmt("android-libc-{s}-{d}.stub", .{ triple_dir, api });
+    const stub_path = b.pathJoin(&.{ b.build_root.path orelse ".", stub_name });
     writeTextFile(b, stub_path, contents);
-    return b.path("android-libc.stub");
+    return b.path(stub_name);
 }
 
 pub fn isAndroidTarget(target: std.Build.ResolvedTarget) bool {

@@ -44,7 +44,7 @@ pub fn build(b: *std.Build) void {
     // Exposed relative to this package's root so applications resolve it
     // with dependency.path(...) regardless of where the package lives
     // (managed .dart_tool copy or a direct path dependency).
-    if (android_stub_file != null) b.libc_file = "android-libc.stub";
+    if (android_stub_file) |stub| b.libc_file = stub.src_path.sub_path;
     b.getInstallStep().dependOn(&core_object.step);
 
     // Applications use the same public runtime module with a different root
