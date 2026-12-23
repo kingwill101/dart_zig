@@ -46,7 +46,7 @@ Future<void> _run(List<String> arguments) async {
 
   final project = Directory.current.absolute;
   configuredHandlerSource(project); // Validate configuration before writing.
-  await checkZigVersion();
+  await checkZigVersion(appleTarget: Platform.isMacOS);
   final name = _packageName(project);
   const rootSource = 'src/exports.zig';
   final ffiOutput = name == 'dart_zig'

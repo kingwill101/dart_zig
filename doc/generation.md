@@ -34,6 +34,8 @@ pub fn build(b: *std.Build) void {
         .linkage = .dynamic,
         .root_module = exports,
     });
+    // Reserve Mach-O headerpad slack for Flutter's install-name rewrite on Apple targets.
+    if (target.result.os.tag.isDarwin()) library.headerpad_max_install_names = true;
     b.installArtifact(library);
 }
 ```
@@ -101,12 +103,20 @@ cache. `init` stops before writing if any of those source files already exist.
 The native asset belongs to the application; `dart_zig` does not build a
 second default asset for it.
 
-To use a different typed API module, set this before initialization:
+To use a different typed API module, set this hooks user-define before
+initialization (replace `my_app` with your package name):
 
 ```yaml
-dart_zig:
-  source: zig/src/api/service.zig
+hooks:
+  user_defines:
+    my_app:
+      source: zig/src/api/service.zig
 ```
+
+Generation and the build hook read the same user-define
+(`input.userDefines['source']` in the hook), so workspace-root pubspec
+settings apply too. The legacy top-level `dart_zig.source` key is still
+accepted; setting both to different values is an error.
 
 `init` creates the handler at that path instead. Paths are package-relative,
 inside `zig/src/`, with forward slashes and alphanumeric, underscore, or hyphen
@@ -118,14 +128,20 @@ above it. Prefer a root at `zig/src/api.zig` if multiple child modules share
 types; expose their functions with `pub const add = @import("math.zig").add;`.
 
 Newly initialized builds share the setting through `zig/dart_zig_config.g.zig`,
-refreshed during generation and by the build hook. Existing/manual build scripts
-are not rewritten: update both native and Web application module paths to match,
-or import the generated selector and use `b.path(api_config.source)` for both.
-For the latter, add `// dart_zig: managed-api-source` on its own line in
-`zig/build.zig` to opt into refresh, add the selector to the Zig manifest's `.paths`, keep
-`prepareZigSources` in the build hook, and register `pubspec.yaml` through
-`output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));`.
-Run generation after changing the source and ship matching bindings and assets.
+refreshed during generation and by the build hook, and the generated build
+hook also passes it to the Zig build as `-Dapi-source=...` (the template
+`zig/build.zig` declares that option with the selector as its default, so
+direct `zig build` invocations and older hook files keep working).
+Existing/manual build scripts are not rewritten: update both native and Web
+application module paths to match, or import the generated selector and use
+`b.path(api_config.source)` for both. For the latter, add
+`// dart_zig: managed-api-source` on its own line in `zig/build.zig` to opt
+into refresh, add the selector to the Zig manifest's `.paths`, and use the
+generated `buildZigAsset` hook (or keep `prepareZigSources` before
+`ZigBuilder` and register `pubspec.yaml` through
+`output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));` in a
+hand-written hook). Run generation after changing the source and ship
+matching bindings and assets.
 
 Public helper functions can opt out of the session API using
 `pub const dart_zig_options = .{ .exclude = .{"debugHelper"} };` in the handler
@@ -237,12 +253,34 @@ rooted at `dependency.path("src/exports.zig")`. Import both `dart_zig` and
 `application` into that root module. The application module can be a handler
 module containing public request functions. The shared exports derive their
 dispatcher at comptime. Existing modules with `Application.create`,
-`Application.destroy`, and `dispatch` continue to use those functions. In the
-existing `hook/build.dart` callback, run
-`ZigBuilder` with `assetName: '<package_name>.dart'`,
-`libraryName: '<package_name>'`, and `zigDir: 'zig'`. Use the same package
-name for the dynamic library. Then run `dart run dart_zig:dart_zig generate`
-from the package root.
+`Application.destroy`, and `dispatch` continue to use those functions. In
+`hook/build.dart`, call `buildZigAsset(args, libraryName: '<package_name>')`
+from `package:dart_zig/build.dart` (it prepares managed sources, applies
+user-defines and Android arguments, and runs `ZigBuilder` with the matching
+asset and library names). Use the same package name for the dynamic
+library. Declare the platform options the hook passes (Zig rejects
+undeclared `-D` options) and forward them into the same dependency:
+
+```zig
+const ndk = b.option([]const u8, "ndk", "Path to the Android NDK");
+const android_api = b.option(u32, "android-api", "Target Android API level");
+const apple_sysroot = b.option([]const u8, "apple-sysroot", "Path to the Apple SDK sysroot");
+const api_source = b.option([]const u8, "api-source", "Typed handler source relative to zig/");
+const dependency = b.dependency("dart_zig", .{
+    .target = target, .optimize = optimize,
+    .ndk = ndk, .@"android-api" = android_api,
+    .@"apple-sysroot" = apple_sysroot, .@"api-source" = api_source,
+});
+```
+
+If you configure a custom handler source via hooks user-defines, use
+`b.path(api_source)` (when set) as the application module's
+`root_source_file`. Consume `dependency.builder.libc_file` for
+`library.setLibCFile(...)` and propagate
+`dependency.builder.sysroot` with `b.sysroot = sdk`, as the managed
+template does, so Android NDK stub generation and Apple SDK detection
+stay in the shared build (see [platforms](platforms.md)).
+Then run `dart run dart_zig:dart_zig generate` from the package root.
 
 The examples show the complete layout:
 

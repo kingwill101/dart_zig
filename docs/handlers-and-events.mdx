@@ -337,12 +337,20 @@ changing the ID. Ship matching Dart bindings and native assets.
 ## Choose the API module
 
 The default entrypoint remains `zig/src/handlers.zig`. To use another typed
-handler module, configure it in your application's `pubspec.yaml`:
+handler module, configure it as a Dart hooks user-define in your
+application's `pubspec.yaml` (replace `my_app` with your package name):
 
 ```yaml
-dart_zig:
-  source: zig/src/api/service.zig
+hooks:
+  user_defines:
+    my_app:
+      source: zig/src/api/service.zig
 ```
+
+The generated build hook receives this as `input.userDefines['source']` and
+passes it to the Zig build; generation reads the same pubspec entry. The
+legacy top-level `dart_zig.source` key is still accepted for existing
+projects (setting both to different values is an error).
 
 The path must be relative to the package and inside `zig/src/`, with
 forward slashes and letters, numbers, underscores, or hyphens in its names.
@@ -378,12 +386,14 @@ const api_config = @import("dart_zig_config.g.zig");
 The marker explicitly opts the build into managed refresh: generation and the
 generated build hook update `zig/build.zig` from the installed `dart_zig`
 version and create the selector. Run generation to create the selector,
-include `"dart_zig_config.g.zig"` in
-your `build.zig.zon` `.paths`, and keep `prepareZigSources` before `ZigBuilder`
-in your build hook. Add
-`output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));`
-to that hook so source-setting changes invalidate the cached build. A manually
-selected build module must match the module used to generate Dart bindings.
+include `"dart_zig_config.g.zig"` in your `build.zig.zon` `.paths`, and use
+the generated build hook (`buildZigAsset` prepares sources and registers
+`pubspec.yaml` as a dependency so source-setting changes invalidate the
+cached build). Hand-written hooks that drive `ZigBuilder` directly should
+keep `prepareZigSources` before `ZigBuilder` and add
+`output.dependencies.add(input.packageRoot.resolve('pubspec.yaml'));`.
+A manually selected build module must match the module used to generate
+Dart bindings.
 
 ## Keep public helpers out of the API
 

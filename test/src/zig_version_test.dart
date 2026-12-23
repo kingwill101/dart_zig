@@ -27,13 +27,52 @@ void main() {
     );
     expect(result.exitCode, 1);
     expect(result.stderr, contains('Unsupported Zig version "0.17.1"'));
-    expect(result.stderr, contains('0.15.2 or 0.16.0'));
+    // On macOS hosts the Apple guidance replaces the generic list.
+    expect(
+      result.stderr,
+      anyOf(contains('0.15.2 or 0.16.0'), contains('require Zig 0.16.0')),
+    );
     expect(Directory('${directory.path}/lib').existsSync(), isFalse);
   }, skip: Platform.isWindows ? 'POSIX PATH shim' : false);
 
   test('accepts supported releases and trims command output', () {
     expect(validateZigVersion('0.15.2\n'), '0.15.2');
     expect(validateZigVersion(' 0.16.0\r\n'), '0.16.0');
+  });
+
+  test('Apple targets require Zig 0.16.0', () {
+    expect(
+      () => validateZigVersion('0.15.2', appleTarget: true),
+      throwsA(
+        isA<StateError>()
+            .having(
+              (error) => error.message,
+              'detected version',
+              contains('"0.15.2"'),
+            )
+            .having(
+              (error) => error.message,
+              'required version',
+              contains('require Zig 0.16.0'),
+            ),
+      ),
+    );
+    expect(validateZigVersion('0.16.0', appleTarget: true), '0.16.0');
+    // Unsupported versions on Apple targets get the Apple guidance too,
+    // not the generic supported-versions list.
+    expect(
+      () => validateZigVersion('0.17.1', appleTarget: true),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'required version',
+          allOf(contains('for Apple builds'), contains('require Zig 0.16.0')),
+        ),
+      ),
+    );
+    // Non-Apple builds keep accepting 0.15.2.
+    expect(validateZigVersion('0.15.2'), '0.15.2');
+    expect(validateZigVersion('0.15.2', appleTarget: false), '0.15.2');
   });
 
   for (final version in [

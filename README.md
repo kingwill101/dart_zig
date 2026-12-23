@@ -88,13 +88,18 @@ rerun `generate`, and the Dart types update with it. See
 | Tool | Version |
 | --- | --- |
 | Dart | 3.13 or newer |
-| Zig | **0.15.2 or 0.16.0**, on your `PATH` |
+| Zig | **0.16.0** on macOS hosts and for Apple targets; **0.15.2 or 0.16.0** elsewhere, on your `PATH` |
 | Flutter (optional) | 3.47 or newer, for the Flutter examples and Flutter Web support |
 
 Check `zig version` in the same terminal used to run Dart or Flutter. Zig 0.17
-is not supported. If you use [ZVM](https://github.com/tristanisham/zvm), select
-`0.16.0` and ensure its compiler directory appears before your system Zig in
-`PATH`.
+is not supported. Zig 0.15.2 cannot link its `zig build` runner on current
+macOS (macOS 26 / Xcode 26), so macOS hosts and Apple targets require
+0.16.0 — the version check enforces this with an actionable message; see the
+[platforms guide](doc/platforms.md#zig-version-support) for the tested matrix.
+If you use [ZVM](https://github.com/tristanisham/zvm), select `0.16.0` and
+ensure its compiler directory appears before your system Zig in `PATH`
+(Zig 0.15.2 is easy to pick accidentally when a version manager defaults
+to it).
 
 Generation and new build hooks check the selected Zig version before building.
 For an existing custom hook, import `package:dart_zig/build.dart` and call
@@ -115,17 +120,13 @@ cd my_app
 ```yaml
 dependencies:
   dart_zig: ^0.2.0
-  ffi: ^2.2.0
-  hooks: ^2.2.0
-  logging: ^1.3.0
-  native_toolchain_zig: ^0.3.0
 ```
 
-The generated build hook imports `hooks`, `logging`, and
-`native_toolchain_zig`, so list the dependencies above in your
-`pubspec.yaml` before running `init` (skip any you already have). `init`
-itself only adds Web dependencies in `--webdev` mode; it never rewrites
-your dependency list.
+That is the only dependency the generated setup needs: the build hook is
+`buildZigAsset` from `package:dart_zig/build.dart`, and generated
+bindings use `dart:ffi` from the SDK. Add `ffi` yourself only if your
+own code imports `package:ffi/ffi.dart`. `init` itself only adds Web
+dependencies in `--webdev` mode; it never rewrites your dependency list.
 
 Then initialize the Zig source, build hook, and generated bindings:
 

@@ -18,18 +18,18 @@ void main() {
       expect(manifest, contains('.path = "../.dart_tool/dart_zig/zig"'));
       expect(manifest, isNot(contains(project.path)));
       final hook = File('${project.path}/hook/build.dart').readAsStringSync();
-      expect(hook, contains("import 'dart:io';"));
       expect(hook, contains("import 'package:dart_zig/build.dart';"));
-      expect(hook, contains('Directory.fromUri(input.packageRoot)'));
-      expect(hook.indexOf('await checkZigVersion();'), greaterThanOrEqualTo(0));
+      expect(hook, contains('0.16.0 is required on macOS'));
+      expect(hook, contains('0.15.2 cannot link the `zig build` runner'));
       expect(
-        hook.indexOf('await checkZigVersion();'),
-        lessThan(hook.indexOf('await prepareZigSources(')),
+        hook,
+        contains("await buildZigAsset(args, libraryName: 'portable_test');"),
       );
-      expect(
-        hook.indexOf('await prepareZigSources('),
-        lessThan(hook.indexOf('await ZigBuilder(')),
-      );
+      // The whole hook pipeline lives in dart_zig/build.dart, so consumer
+      // pubspecs need no hooks/logging/native_toolchain_zig entries for it.
+      expect(hook, isNot(contains('native_toolchain_zig')));
+      expect(hook, isNot(contains('package:hooks/hooks.dart')));
+      expect(hook, isNot(contains('package:logging/logging.dart')));
     },
   );
 
