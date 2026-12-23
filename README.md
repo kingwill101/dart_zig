@@ -119,7 +119,7 @@ cd my_app
 
 ```yaml
 dependencies:
-  dart_zig: ^0.2.0
+  dart_zig: ^0.3.0
 ```
 
 That is the only dependency the generated setup needs: the build hook is
