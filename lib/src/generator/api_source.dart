@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
 const defaultHandlerSource = 'zig/src/handlers.zig';
@@ -43,20 +44,27 @@ String? configuredHandlerSource(Directory project) {
 }
 
 /// Returns the pubspec document that carries this package's user-defines:
-/// the workspace root (nearest ancestor-or-self pubspec with a
-/// `workspace:` key) when there is one, otherwise [leaf].
+/// the workspace root when this package is a member of an ancestor
+/// workspace, otherwise [leaf] (the package's own pubspec). Membership
+/// matters: an unrelated ancestor workspace must not shadow this
+/// package's own `hooks.user_defines`, matching SDK behavior.
 Map<dynamic, dynamic> _workspaceDocument(
   Directory project,
   Map<dynamic, dynamic> leaf,
 ) {
   if (leaf.containsKey('workspace')) return leaf;
+  final packageDir = p.normalize(project.absolute.path);
   var dir = Directory(project.absolute.path).parent;
   while (true) {
     final candidate = File('${dir.path}/pubspec.yaml');
     if (candidate.existsSync()) {
       try {
         final doc = loadYaml(candidate.readAsStringSync());
-        if (doc is Map && doc.containsKey('workspace')) return doc;
+        if (doc is Map &&
+            doc.containsKey('workspace') &&
+            _isWorkspaceMember(dir.path, doc['workspace'], packageDir)) {
+          return doc;
+        }
       } catch (_) {
         // Not a readable pubspec mapping; keep walking up.
       }
@@ -64,6 +72,19 @@ Map<dynamic, dynamic> _workspaceDocument(
     if (dir.parent.path == dir.path) return leaf;
     dir = dir.parent;
   }
+}
+
+bool _isWorkspaceMember(String rootDir, Object? members, String packageDir) {
+  if (members is! List) return false;
+  for (final entry in members) {
+    if (entry is! String) continue;
+    final memberDir = p.normalize(p.join(rootDir, entry));
+    if (packageDir == memberDir ||
+        packageDir.startsWith('$memberDir${p.separator}')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 String? _userDefinedSource(
