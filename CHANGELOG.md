@@ -1,4 +1,4 @@
-## Unreleased
+## 0.3.0
 
 - Fix Flutter macOS/iOS builds for managed projects: the generated
   `zig/build.zig` template now sets `headerpad_max_install_names` on
@@ -8,7 +8,7 @@
   generation or build-hook run through `refreshManagedBuild` — no
   manual edit needed (and manual edits were previously reverted).
   The checked-in example and runtime-fixture builds carry the same
-  two lines, as should any application-owned manual build.
+  Darwin block, as should any application-owned manual build.
 - Document Apple prerequisites and the managed/manual headerpad rule
   in the platform guides.
 - Simplify new-project setup around Dart hooks user-defines:
@@ -35,8 +35,8 @@
   project). `checkZigVersion(appleTarget: ...)` fails early with an
   actionable message in build hooks, the CLI, and the Wasm builder,
   and generated build hooks carry a header comment stating the
-  requirement;
-  0.15.2 remains supported on Linux/Windows for non-Apple targets.
+  requirement. 0.15.2 remains supported on Linux/Windows for
+  non-Apple targets.
   The tested support matrix is documented in the platforms guide.
 - Unify Android and Apple platform handling in the shared Zig build:
   - Android: every checked-in build now forwards the `ndk`/`android-api`
@@ -48,9 +48,16 @@
     failed to compile at all (`inttypes.h` not found), and exposes it
     as `dependency.builder.sysroot` for application modules to consume.
     Pin an SDK with `-Dapple-sysroot`, `--sysroot`, or the
-    `apple_sysroot` hooks user-define. Darwin libraries also tolerate
-    the dyld symbol current SDKs removed from `std.debug`'s references
-    at link time.
+    `apple_sysroot` hooks user-define. iOS-family libraries also
+    tolerate the dyld symbol current SDKs removed from `std.debug`'s
+    references at link time.
+  - Manual builds that adopt `buildZigAsset` must declare the
+    `api-source`, `ndk`, `android-api`, and `apple-sysroot` options in
+    their `zig/build.zig` (the hook passes them, and Zig 0.16 rejects
+    undeclared `-D` options) and resolve the Android libc stub via
+    `dependency.path(libc_file)` instead of `b.path(libc_file)` (the
+    shared build now exposes the stub relative to its package root).
+    Managed builds receive both changes by template refresh.
 
 ## 0.2.1
 
